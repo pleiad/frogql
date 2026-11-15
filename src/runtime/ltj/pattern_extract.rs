@@ -1396,8 +1396,9 @@ fn convert_results<G: GraphAccess>(
         let mut paths = Vec::new();
         for &(start, end) in &ranges {
             let mut path_elements = Vec::new();
-            for ti in start..end {
-                let (src_var, tgt_var, ref edge_var, kind, _) = decomp.triple_info[ti];
+            for (ti, &(src_var, tgt_var, ref edge_var, kind, _)) in
+                decomp.triple_info.iter().enumerate().take(end).skip(start)
+            {
                 let src_id = tuple
                     .vars
                     .iter()
