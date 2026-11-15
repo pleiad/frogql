@@ -518,6 +518,11 @@ pub struct LtjAlgorithm<'a> {
     /// rule below. `None` leaves that rule off, which is what a caller
     /// building triples by hand gets.
     label_dict: Option<&'a HashMap<String, u32>>,
+    /// Pairs `(i, k)` of triples whose pattern edges carry the same edge
+    /// variable, `k` the first triple to name it. Empty means every edge
+    /// variable is named once, which is what a caller building triples by
+    /// hand gets. See `with_shared_edges`.
+    same_edge: Vec<(usize, usize)>,
 }
 
 impl<'a> LtjAlgorithm<'a> {
@@ -545,7 +550,23 @@ impl<'a> LtjAlgorithm<'a> {
             triple_dir: Vec::new(),
             triple_label: Vec::new(),
             label_dict: None,
+            same_edge: Vec::new(),
         }
+    }
+
+    /// Declare which triples name the same edge variable: each pair
+    /// `(i, k)` says triple `i` must bind the edge triple `k` binds.
+    ///
+    /// The search binds node variables only. An edge is chosen at the base
+    /// case, one candidate list per triple, so two triples naming the same
+    /// `e` picked their edges independently and `()-[e]->(), ()-[e]->()`
+    /// returned every pair of edges, as if the second `e` were a fresh
+    /// variable. The hash join already unified edge variables
+    /// (`Assignment::can_unify`), so the answer depended on which strategy
+    /// ran.
+    pub fn with_shared_edges(mut self, pairs: Vec<(usize, usize)>) -> Self {
+        self.same_edge = pairs;
+        self
     }
 
     /// Declare what each triple's pattern edge requires of the stored edge
@@ -1102,9 +1123,28 @@ impl<'a> LtjAlgorithm<'a> {
                 }
                 eid_lists.push(eids);
             }
+            // A repeated edge variable is one edge. Narrow each list of a
+            // pair to the ids its partner can also bind, so an empty one
+            // rejects the tuple before the product, then keep only the
+            // combinations that agree. Filtering the product rather than
+            // deduplicating keeps the multiplicity `WHERE e = f` gives: an
+            // entry listed twice (an any-direction self-loop) still counts
+            // twice on each side.
+            for &(i, k) in &self.same_edge {
+                let other = eid_lists[k].clone();
+                eid_lists[i].retain(|e| other.contains(e));
+                if eid_lists[i].is_empty() {
+                    return true;
+                }
+                let mine = eid_lists[i].clone();
+                eid_lists[k].retain(|e| mine.contains(e));
+            }
             let var_bindings = tuple[..self.num_vars].to_vec();
             let dist = ctx.as_ref().map(|c| c.cur_dist);
             for combo in cartesian(&eid_lists) {
+                if !self.same_edge.iter().all(|&(i, k)| combo[i] == combo[k]) {
+                    continue;
+                }
                 let mut rt = ResultTuple::new(var_bindings.clone(), combo);
                 rt.dist = dist;
                 results.push(rt);

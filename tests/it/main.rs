@@ -103,6 +103,7 @@ mod record_test;
 mod return_item_shape_test;
 mod runtime_test;
 mod seeded_repetition_test;
+mod shared_edge_var_test;
 mod shortest_bfs_test;
 #[cfg(feature = "sparql")]
 mod sparql_test;

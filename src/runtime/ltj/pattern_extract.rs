@@ -623,7 +623,10 @@ fn try_ltj_inner<G: GraphAccess>(
             .map(|(_, _, _, _, req)| req.clone())
             .collect(),
         &index.label_to_id,
-    );
+    )
+    // The third thing a triple cannot express on its own: an edge
+    // variable named twice is one edge, and the search binds nodes only.
+    .with_shared_edges(shared_edge_pairs(&decomp.triple_info));
 
     let tuples = match nn {
         Some(plan) => {
@@ -1460,6 +1463,27 @@ fn convert_results<G: GraphAccess>(
     }
 
     IntermediateResult::new(rows)
+}
+
+/// Pairs `(i, k)` of triples that name the same edge variable, `k` the
+/// first triple to name it. Anonymous edges name nothing and never pair.
+/// See `LtjAlgorithm::with_shared_edges`.
+fn shared_edge_pairs(
+    triple_info: &[(u8, u8, Option<String>, EdgeKind, EdgeLabelReq)],
+) -> Vec<(usize, usize)> {
+    let mut first: HashMap<&str, usize> = HashMap::new();
+    let mut pairs = Vec::new();
+    for (i, (_, _, edge_var, _, _)) in triple_info.iter().enumerate() {
+        if let Some(name) = edge_var {
+            match first.get(name.as_str()) {
+                Some(&k) => pairs.push((i, k)),
+                None => {
+                    first.insert(name, i);
+                }
+            }
+        }
+    }
+    pairs
 }
 
 /// Resolve the edge id for a (src, tgt) pair. Walks outgoing-directional
