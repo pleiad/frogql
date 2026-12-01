@@ -730,7 +730,7 @@ fn display_subquery(q: &Query) -> String {
                 }
                 out.push_str(&format!("{pattern}"));
             }
-            MatchStatement::Optional { pattern } => {
+            MatchStatement::Optional { pattern, .. } => {
                 out.push_str("OPTIONAL MATCH ");
                 out.push_str(&format!("{pattern}"));
             }

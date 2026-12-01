@@ -63,7 +63,9 @@ pub fn hoist_query(q: Query) -> Query {
     for m in q.matches {
         let optional = m.is_optional();
         let (mut pattern, mut pending) = hoist_pattern(match m {
-            MatchStatement::Simple { pattern } | MatchStatement::Optional { pattern } => pattern,
+            MatchStatement::Simple { pattern } | MatchStatement::Optional { pattern, .. } => {
+                pattern
+            }
         });
 
         // A filter no subpattern of this clause can host may still be
@@ -96,7 +98,7 @@ pub fn hoist_query(q: Query) -> Query {
             .fold(pattern, |acc, e| PathPattern::Filter(Box::new(acc), e));
 
         out.push(if optional {
-            MatchStatement::Optional { pattern }
+            MatchStatement::optional(pattern)
         } else {
             MatchStatement::Simple { pattern }
         });

@@ -530,7 +530,7 @@ impl Parser {
     fn match_statement(&mut self, optional: bool) -> Result<MatchStatement, String> {
         let pattern = self.match_clause_body()?;
         Ok(if optional {
-            MatchStatement::Optional { pattern }
+            MatchStatement::optional(pattern)
         } else {
             MatchStatement::Simple { pattern }
         })

@@ -66,6 +66,17 @@ pub struct Typechecker {
     /// implicit-GROUP-BY rule. Purely syntactic, exactly as the runtime
     /// classifies it; refreshed per `check_query`.
     group_vars: HashSet<String>,
+    /// Emptiness verdicts the optimizer and the runtime act on, keyed by
+    /// the address of the AST node they are about: an EXISTS / NOT EXISTS
+    /// body (`exists_empty`) and an OPTIONAL clause (`optional_empty`).
+    /// Both are decided under the environment the formal rules give the
+    /// node, which the optimizer no longer has. An address is only
+    /// meaningful while the checked `Query` is neither moved nor cloned;
+    /// `lib::compile_parsed` reads the verdicts right after the check. A
+    /// node checked more than once stays `true` only if every check proved
+    /// it empty.
+    exists_empty: HashMap<usize, bool>,
+    optional_empty: HashMap<usize, bool>,
 }
 
 impl Typechecker {
@@ -77,7 +88,31 @@ impl Typechecker {
             comprehension_scope: Vec::new(),
             ambient_env: Vec::new(),
             group_vars: HashSet::new(),
+            exists_empty: HashMap::new(),
+            optional_empty: HashMap::new(),
         }
+    }
+
+    fn note_verdict(map: &mut HashMap<usize, bool>, addr: usize, empty: bool) {
+        map.entry(addr).and_modify(|v| *v &= empty).or_insert(empty);
+    }
+
+    /// Whether (Texists) proved this EXISTS / NOT EXISTS body empty under
+    /// its outer environment. `false` for a body the check never reached.
+    pub fn exists_body_proven_empty(&self, body: &Query) -> bool {
+        self.exists_empty
+            .get(&(body as *const Query as usize))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether this OPTIONAL clause's body was proven empty under the
+    /// clauses before it. `false` for a clause the check never reached.
+    pub fn optional_proven_empty(&self, m: &MatchStatement) -> bool {
+        self.optional_empty
+            .get(&(m as *const MatchStatement as usize))
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Permissive checker — `Schema::star()`.
@@ -104,7 +139,7 @@ impl Typechecker {
         let mut r = if q.has_any_optional() {
             self.check_match_chain(&q.matches)
         } else {
-            self.check_path_pattern(&q.collapsed_pattern())
+            self.check_simple_chain(&q.matches)
         };
         r.empty = r.path.is_unsatisfiable() || r.env.is_empty();
 
@@ -429,6 +464,48 @@ impl Typechecker {
     /// joins and left-joins produce independent paths whose shapes are
     /// unrelated, so we keep the first match's path for short-circuiting on
     /// its own emptiness and rely on the environment for everything else.
+    /// TJoin: emptiness is `e1 ∨ e2`, env is `Γ1 ⊓ Γ2`. No path-meet —
+    /// `(x:A), (y:B)` describes independent variables; meeting their labels
+    /// would falsely collapse to Zero. Same class of bug Toro fixed for
+    /// multi-MATCH in `354eaf6`.
+    fn join_results(&mut self, r1: TypecheckResult, r2: TypecheckResult) -> TypecheckResult {
+        let cm = match TypeEnvironment::meet(&self.schema, &r1.env, &r2.env) {
+            Ok(env) => env,
+            Err(e) => {
+                self.errors
+                    .push(format!("Concatenation of contexts failed: {}", e));
+                r1.env.clone()
+            }
+        };
+
+        self.warn_for_collapsed_bindings(&cm, &r1.env, &r2.env);
+
+        let p = if r1.path.is_unsatisfiable() || r2.path.is_unsatisfiable() {
+            PathType::Zero
+        } else {
+            r1.path
+        };
+        TypecheckResult::new(p, cm)
+    }
+
+    /// A chain of plain MATCH clauses, typed as the left-nested join
+    /// `collapsed_pattern` builds, but on the query's own nodes. The clone
+    /// `collapsed_pattern` returns would give every EXISTS body a new
+    /// address, and the verdicts `exists_empty` records by address would
+    /// then name nothing in the query the optimizer receives.
+    fn check_simple_chain(&mut self, matches: &[MatchStatement]) -> TypecheckResult {
+        let mut iter = matches.iter();
+        let first = iter
+            .next()
+            .expect("Query::matches must contain at least one match statement");
+        let mut acc = self.check_path_pattern(first.pattern());
+        for m in iter {
+            let r = self.check_path_pattern(m.pattern());
+            acc = self.join_results(acc, r);
+        }
+        acc
+    }
+
     fn check_match_chain(&mut self, matches: &[MatchStatement]) -> TypecheckResult {
         let mut iter = matches.iter();
         let first = iter
@@ -478,6 +555,17 @@ impl Typechecker {
                     }
                 }
                 MatchStatement::Optional { .. } => {
+                    // The optional equation after the query-emptiness
+                    // theorem: a body with no row under the clauses before
+                    // it keeps every incoming row and binds its new
+                    // variables to null. Same test as a clause's effect:
+                    // the body cannot match, or its bindings cannot meet
+                    // the ones it shares. A failed meet proves nothing.
+                    let body_empty = r.path.is_unsatisfiable()
+                        || TypeEnvironment::meet(&self.schema, &env, &r.env)
+                            .is_ok_and(|e| e.is_empty());
+                    let addr = m as *const MatchStatement as usize;
+                    Self::note_verdict(&mut self.optional_empty, addr, body_empty);
                     TypeEnvironment::outer_join(&self.schema, &env, &r.env)
                 }
             };
@@ -675,31 +763,9 @@ impl Typechecker {
             }
 
             PathPattern::Join(p1, p2) => {
-                // TJoin: emptiness is `e1 ∨ e2`, env is `Γ1 ⊓ Γ2`. No
-                // path-meet — `(x:A), (y:B)` describes independent
-                // variables; meeting their labels would falsely
-                // collapse to Zero. Same class of bug Toro fixed for
-                // multi-MATCH in `354eaf6`.
                 let r1 = self.check_path_pattern(p1);
                 let r2 = self.check_path_pattern(p2);
-
-                let cm = match TypeEnvironment::meet(&self.schema, &r1.env, &r2.env) {
-                    Ok(env) => env,
-                    Err(e) => {
-                        self.errors
-                            .push(format!("Concatenation of contexts failed: {}", e));
-                        r1.env.clone()
-                    }
-                };
-
-                self.warn_for_collapsed_bindings(&cm, &r1.env, &r2.env);
-
-                let p = if r1.path.is_unsatisfiable() || r2.path.is_unsatisfiable() {
-                    PathType::Zero
-                } else {
-                    r1.path
-                };
-                TypecheckResult::new(p, cm)
+                self.join_results(r1, r2)
             }
 
             PathPattern::Filter(pattern, expr) => {
@@ -1166,8 +1232,11 @@ impl Typechecker {
                 // introduced by the body do not escape. Both predicates
                 // return Bool regardless of body emptiness; the
                 // optimisation that folds an empty body to a literal
-                // happens later.
-                let _ = self.check_subquery_body(body, env);
+                // happens later, from the verdict recorded here: the
+                // optimizer has no outer environment to decide it with.
+                let r = self.check_subquery_body(body, env);
+                let addr = &**body as *const Query as usize;
+                Self::note_verdict(&mut self.exists_empty, addr, r.empty);
                 SimpleType::B
             }
 

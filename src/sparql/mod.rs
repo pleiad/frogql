@@ -435,7 +435,7 @@ impl<'m> Translator<'m> {
                 if let Some(e) = expression {
                     pattern = PathPattern::Filter(Box::new(pattern), self.expr(e)?);
                 }
-                a.push(MatchStatement::Optional { pattern });
+                a.push(MatchStatement::optional(pattern));
                 a
             }
             GraphPattern::Filter { expr, inner } => {

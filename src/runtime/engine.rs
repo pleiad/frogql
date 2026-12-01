@@ -1582,6 +1582,12 @@ impl<'g, G: GraphAccess + 'g> Runtime<'g, G> {
                     };
                     natural_join(&acc, &ir_new, 0)
                 }
+                // The checker proved the body has no row under the clauses
+                // before it: every incoming row survives with the body's
+                // new variables null, and the body is not evaluated.
+                MatchStatement::Optional {
+                    known_empty: true, ..
+                } => left_outer_join(&acc, &IntermediateResult::empty(), &bound_vars, &new_vars),
                 MatchStatement::Optional { .. } => {
                     // A predicate inside the optional may reference a
                     // variable an earlier clause bound (§14.3). Elaboration

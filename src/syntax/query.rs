@@ -138,14 +138,34 @@ impl ReturnItem {
 /// scoped per comma operand.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MatchStatement {
-    Simple { pattern: PathPattern },
-    Optional { pattern: PathPattern },
+    Simple {
+        pattern: PathPattern,
+    },
+    Optional {
+        pattern: PathPattern,
+        /// The type checker proved the body binds no row under the
+        /// environment of the clauses before it, so the left join keeps
+        /// every incoming row and binds the body's new variables to null.
+        /// The runtime then skips evaluating the body. Set by
+        /// `lib::compile_parsed`, never by a parser.
+        known_empty: bool,
+    },
 }
 
 impl MatchStatement {
+    /// An OPTIONAL clause before type checking.
+    pub fn optional(pattern: PathPattern) -> Self {
+        MatchStatement::Optional {
+            pattern,
+            known_empty: false,
+        }
+    }
+
     pub fn pattern(&self) -> &PathPattern {
         match self {
-            MatchStatement::Simple { pattern } | MatchStatement::Optional { pattern } => pattern,
+            MatchStatement::Simple { pattern } | MatchStatement::Optional { pattern, .. } => {
+                pattern
+            }
         }
     }
 
@@ -402,7 +422,7 @@ impl fmt::Display for Query {
             first = false;
             let (kw, pattern) = match m {
                 MatchStatement::Simple { pattern } => ("MATCH", pattern),
-                MatchStatement::Optional { pattern } => ("OPTIONAL MATCH", pattern),
+                MatchStatement::Optional { pattern, .. } => ("OPTIONAL MATCH", pattern),
             };
             write!(f, "{kw} {pattern}")?;
         }

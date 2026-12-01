@@ -38,8 +38,12 @@ fn optimize_query(q: Query, schema: &Schema, cfg: &OptimizerCfg) -> Query {
                 MatchStatement::Simple { pattern } => MatchStatement::Simple {
                     pattern: optimizer::compile_with(pattern, cfg),
                 },
-                MatchStatement::Optional { pattern } => MatchStatement::Optional {
+                MatchStatement::Optional {
+                    pattern,
+                    known_empty,
+                } => MatchStatement::Optional {
                     pattern: optimizer::compile_with(pattern, cfg),
+                    known_empty,
                 },
             })
             .collect();
@@ -121,12 +125,13 @@ fn compile_parsed(
     ast: Query,
     cfg: &OptimizerCfg,
 ) -> Result<CompileResult, CompileError> {
-    let q = elaborate::elaborate_query(ast);
+    let mut q = elaborate::elaborate_query(ast);
     let mut tc = Typechecker::new(schema.clone());
     let r = tc.check_query(&q);
     if !r.ok {
         return Err(CompileError::Type(tc.errors));
     }
+    record_verdicts(&mut q, &tc);
     let warnings = tc.warnings;
     let guaranteed_empty = r.empty;
     let mut query = optimize_query(q, schema, cfg);
@@ -136,6 +141,27 @@ fn compile_parsed(
         warnings,
         guaranteed_empty,
     })
+}
+
+/// Copy the checker's emptiness verdicts onto the nodes they are about,
+/// before the optimizer clones anything (the checker keys them by node
+/// address): an OPTIONAL clause whose body cannot match under the clauses
+/// before it, which the runtime then skips and null-extends; and an
+/// EXISTS / NOT EXISTS body empty under its outer environment, which the
+/// fold pass turns into a constant. Both are decided under the
+/// environment the formal rules give the node; the optimizer has none.
+fn record_verdicts(q: &mut Query, tc: &Typechecker) {
+    for m in &mut q.matches {
+        let proven = tc.optional_proven_empty(m);
+        if let MatchStatement::Optional { known_empty, .. } = m {
+            *known_empty = proven;
+        }
+    }
+    optimizer::existential::for_each_existential_body(q, &mut |body| {
+        if tc.exists_body_proven_empty(body) {
+            body.match_known_empty = true;
+        }
+    });
 }
 
 /// Compile a SPARQL `SELECT` query: translate to the GQL AST, then the same

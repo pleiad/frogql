@@ -8,13 +8,16 @@
 //! query (WHERE filters, GROUP BY, RETURN, and recursively the bodies
 //! of nested existentials) and rewrites in place.
 //!
-//! The body's emptiness is decided by running the typechecker against
-//! the supplied schema. Outer-scope correlation is not threaded into
-//! the body for this pass, so we catch shape-driven emptiness (a label
-//! absent from the schema, two property types that meet to bottom)
-//! but miss emptiness that arises only after refining inner variables
-//! against the outer environment. That refinement-aware case is left
-//! for a future pass.
+//! The verdict comes from the type checker's (Texists) check, which types
+//! the body under its outer environment Γ: `lib::compile_parsed` copies it
+//! onto the body as `Query::match_known_empty` before optimizing, since
+//! this pass has no Γ of its own. A body empty only because Γ refines an
+//! outer variable (`MATCH (f:Tag) WHERE EXISTS { MATCH (f)-[:workAt]->(c) }`
+//! when only persons work) therefore folds. Until 2026-12 the pass
+//! re-checked the body alone, from the empty environment, and missed that
+//! case. The isolated check remains as a fallback for a query compiled
+//! without the checker (`compile_query_unchecked`), where no verdict was
+//! recorded.
 
 use crate::model::value::Value;
 use crate::syntax::expr::Expr;
@@ -30,44 +33,61 @@ use crate::typing::variable_type::Schema;
 /// shape, not literal-Boolean propagation), but the recursion still
 /// shrinks the AST.
 pub fn fold_empty_existentials(q: &mut Query, schema: &Schema) {
+    walk_query(q, &mut |e| fold_one(e, schema));
+}
+
+/// Call `f` on the body of every EXISTS / NOT EXISTS reachable from `q`,
+/// the bodies of nested ones included. `lib::compile_parsed` uses it to
+/// copy the checker's verdicts onto the bodies.
+pub fn for_each_existential_body(q: &mut Query, f: &mut dyn FnMut(&mut Query)) {
+    walk_query(q, &mut |e| {
+        if let Expr::Exists { body } | Expr::NotExists { body } = e {
+            f(body);
+        }
+    });
+}
+
+/// Visit every `Expr` reachable from `q` (WHERE filters, GROUP BY,
+/// RETURN, and the bodies of subqueries), children before parents.
+fn walk_query(q: &mut Query, f: &mut dyn FnMut(&mut Expr)) {
     for m in &mut q.matches {
         let pattern = match m {
             MatchStatement::Simple { pattern, .. } | MatchStatement::Optional { pattern, .. } => {
                 pattern
             }
         };
-        fold_in_pattern(pattern, schema);
+        walk_pattern(pattern, f);
     }
     if let Some(group_by) = &mut q.group_by {
         for e in group_by {
-            fold_in_expr(e, schema);
+            walk_expr(e, f);
         }
     }
     if let Some(returns) = &mut q.returns {
         for item in returns {
-            // `fold_in_expr` descends into `Expr::Agg`'s argument itself,
+            // `walk_expr` descends into `Expr::Agg`'s argument itself,
             // so a bare aggregate needs no arm of its own.
             let ReturnItem::Expr { expr, .. } = item;
-            fold_in_expr(expr, schema);
+            walk_expr(expr, f);
         }
     }
 }
 
-fn fold_in_pattern(p: &mut PathPattern, schema: &Schema) {
+fn walk_pattern(p: &mut PathPattern, f: &mut dyn FnMut(&mut Expr)) {
     match p {
         PathPattern::Filter(inner, expr) => {
-            fold_in_pattern(inner, schema);
-            fold_in_expr(expr, schema);
+            walk_pattern(inner, f);
+            walk_expr(expr, f);
         }
         PathPattern::Concat(p1, p2) | PathPattern::Union(p1, p2) | PathPattern::Join(p1, p2) => {
-            fold_in_pattern(p1, schema);
-            fold_in_pattern(p2, schema);
+            walk_pattern(p1, f);
+            walk_pattern(p2, f);
         }
         PathPattern::Repeat { pattern, .. }
         | PathPattern::Questioned(pattern)
         | PathPattern::Selected { pattern, .. }
         | PathPattern::Named { pattern, .. } => {
-            fold_in_pattern(pattern, schema);
+            walk_pattern(pattern, f);
         }
         PathPattern::Node(_)
         | PathPattern::EdgeRight(_)
@@ -77,43 +97,43 @@ fn fold_in_pattern(p: &mut PathPattern, schema: &Schema) {
     }
 }
 
-fn fold_in_expr(e: &mut Expr, schema: &Schema) {
+fn walk_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     // Recurse into children first so any nested existentials are
     // folded before the parent decides on its own body.
     match e {
         Expr::Exists { body } | Expr::NotExists { body } => {
-            fold_empty_existentials(body, schema);
+            walk_query(body, f);
         }
         Expr::Binop { left, right, .. } => {
-            fold_in_expr(left, schema);
-            fold_in_expr(right, schema);
+            walk_expr(left, f);
+            walk_expr(right, f);
         }
         Expr::Unop { operand, .. } | Expr::IsNull { operand, .. } => {
-            fold_in_expr(operand, schema);
+            walk_expr(operand, f);
         }
         Expr::FieldAccess { base, .. } => {
-            fold_in_expr(base, schema);
+            walk_expr(base, f);
         }
         Expr::Coalesce(args) | Expr::Call { args, .. } => {
             for a in args {
-                fold_in_expr(a, schema);
+                walk_expr(a, f);
             }
         }
         Expr::Record { fields } => {
             for (_, ex) in fields {
-                fold_in_expr(ex, schema);
+                walk_expr(ex, f);
             }
         }
         // A VALUE subquery body may itself contain existentials; recurse
-        // into its WHERE / RETURN exprs by folding the body's query.
+        // into its WHERE / RETURN exprs by walking the body's query.
         Expr::ValueSubquery { body } => {
-            fold_empty_existentials(body, schema);
+            walk_query(body, f);
         }
         // An aggregate's inner expr could syntactically contain an
         // existential; recurse so it is folded too.
         Expr::Agg(agg) => {
             if let crate::syntax::query::Aggregator::GeneralSet { expr, .. } = agg.as_mut() {
-                fold_in_expr(expr, schema);
+                walk_expr(expr, f);
             }
         }
         Expr::Case {
@@ -121,11 +141,11 @@ fn fold_in_expr(e: &mut Expr, schema: &Schema) {
             else_expr,
         } => {
             for (cond, value) in branches {
-                fold_in_expr(cond, schema);
-                fold_in_expr(value, schema);
+                walk_expr(cond, f);
+                walk_expr(value, f);
             }
             if let Some(value) = else_expr {
-                fold_in_expr(value, schema);
+                walk_expr(value, f);
             }
         }
         Expr::ListComprehension {
@@ -134,18 +154,25 @@ fn fold_in_expr(e: &mut Expr, schema: &Schema) {
             body,
             ..
         } => {
-            fold_in_expr(source, schema);
-            if let Some(f) = filter {
-                fold_in_expr(f, schema);
+            walk_expr(source, f);
+            if let Some(cond) = filter {
+                walk_expr(cond, f);
             }
-            fold_in_expr(body, schema);
+            walk_expr(body, f);
         }
         Expr::Const(_) | Expr::Var(_) | Expr::AttrLookup { .. } | Expr::Type(_) => {}
     }
+    f(e);
+}
 
+/// Fold one existential whose body is known empty.
+fn fold_one(e: &mut Expr, schema: &Schema) {
     // Decide and rewrite. The two reads of `e` are sequential — the
     // immutable read in `match` ends before the assignment.
     let is_empty = match e {
+        // The checker's verdict under the outer environment.
+        Expr::Exists { body } | Expr::NotExists { body } if body.match_known_empty => true,
+        // No verdict: check the body alone (compiled without the checker).
         Expr::Exists { body } | Expr::NotExists { body } => {
             let mut tc = Typechecker::new(schema.clone());
             let empty = tc.check_query(body).empty;

@@ -91,6 +91,7 @@ mod optional_match_test;
 mod order_by_optimization_test;
 mod order_by_test;
 mod ordering_test;
+mod outer_env_emptiness_test;
 mod overlay_index_test;
 mod parallel_edge_test;
 mod parse_and_run_test;

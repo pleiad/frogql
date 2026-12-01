@@ -36,9 +36,9 @@ pub fn elaborate_query(q: Query) -> Query {
             MatchStatement::Simple { pattern } => MatchStatement::Simple {
                 pattern: elaborate_pattern(pattern, &fresh),
             },
-            MatchStatement::Optional { pattern } => MatchStatement::Optional {
-                pattern: elaborate_pattern(pattern, &fresh),
-            },
+            MatchStatement::Optional { pattern, .. } => {
+                MatchStatement::optional(elaborate_pattern(pattern, &fresh))
+            }
         })
         .collect();
     // Elaborate subquery bodies that live inside RETURN items and ORDER BY
