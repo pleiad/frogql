@@ -7,7 +7,10 @@
 #      memory cap, row-equivalence oracle);
 #   2. the type checker's cost per IC beside the execution time, on
 #      froGQL alone (ldbc_bench --typecheck-csv);
-#   3. both plots as PNG/SVG/PDF, plus a LaTeX table of (2).
+#   3. the rewrites table: three queries the checker proves empty (or
+#      with an empty subquery), timed with the checker on and off
+#      (rewrites_bench.sh);
+#   4. both plots as PNG/SVG/PDF, plus a LaTeX table of (2).
 #
 # Prereqs: the same as SERVER-RUN.md §0 — a Rust toolchain, a Python
 # venv with the engines' deps active, docker for Neo4j, and MDB_BIN
@@ -39,6 +42,7 @@
 #   latency-paper.{png,svg,pdf}                    (figure 1)
 #   typecheck.csv, typecheck.log                   (figure 2 data)
 #   typecheck.{png,svg,pdf}, typecheck-table.tex   (figure 2)
+#   rewrites.csv, rewrites-table.tex               (rewrites table)
 
 set -euo pipefail
 
@@ -137,6 +141,11 @@ if [[ -z "$PLOTS_ONLY" ]]; then
         --typecheck-csv "$OUT/typecheck.csv" --typecheck-iters "$TC_ITERS" \
         > "$OUT/typecheck-exec.csv" 2> "$OUT/typecheck.log"
     grep -E "REJECTED|IC[0-9]+: [0-9]+ rows|done" "$OUT/typecheck.log" || true
+
+    # --- Table: rewrites licensed by emptiness ----------------------
+    echo ""
+    echo "=== Rewrites (EXISTS / NOT EXISTS folds, skipped match) ==="
+    bash "$SCRIPT_DIR/rewrites_bench.sh" --gdb "$GDB" --out "$OUT"
 fi
 
 # --- Plots -----------------------------------------------------------

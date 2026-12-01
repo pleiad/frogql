@@ -84,6 +84,13 @@ The results directory it prints holds `latency-paper.pdf`,
 type-checker figure alone (no external engine needed);
 `--systems` / `--ics` / `--iters` narrow the run.
 
+It also times the rewrites table (`rewrites.csv`, `rewrites-table.tex`).
+To run that table alone, into an existing results directory:
+
+```bash
+bench/cross-system/rewrites_bench.sh --out bench/cross-system/results/<timestamp>
+```
+
 The plots need `matplotlib` and `pandas` in the active Python. The script
 checks for them before the benchmark starts; `--install-deps` installs
 them. To redraw the plots of a finished run without running it again:
