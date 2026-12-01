@@ -340,10 +340,9 @@ impl Connection {
             eprintln!("frogql warning: {w}");
         }
 
-        if result.guaranteed_empty {
-            return Ok(JsonValue::Array(vec![]));
-        }
-
+        // A checker-proved empty match is skipped inside `run_query`
+        // (`Query::match_known_empty`); the query itself still runs, since
+        // `RETURN COUNT(*)` answers one row over an empty match.
         let rt = self.runtime();
         let exec = rt.run_query(&q, limit);
 

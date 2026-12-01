@@ -269,6 +269,20 @@ pub struct Query {
     /// claim the result is ordered. We don't. ORDER BY is the other
     /// half of GQ13 and lands in a separate change.
     pub limit: Option<u32>,
+    /// The type checker proved that the match chain (with its WHERE
+    /// clauses) binds no row (the emptiness effect, §10). Set by
+    /// `lib::compile_parsed`, never by the parser. The runtime then skips
+    /// evaluating the chain and runs the rest of the query over an empty
+    /// binding table.
+    ///
+    /// The rest still runs because an empty table does not always mean
+    /// an empty answer: a RETURN with a row aggregate and no GROUP BY
+    /// yields one row over it (`COUNT(*)` is 0, `SUM` is null), exactly
+    /// as it does over a match that is empty in the data. Callers used to
+    /// skip the whole query on the checker's verdict, so `RETURN
+    /// COUNT(*)` answered no rows with the checker on and one row with it
+    /// off.
+    pub match_known_empty: bool,
 }
 
 impl Query {
@@ -292,6 +306,7 @@ impl Query {
             distinct: false,
             order_by: None,
             limit: None,
+            match_known_empty: false,
         }
     }
 

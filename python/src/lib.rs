@@ -189,10 +189,9 @@ impl Connection {
             }
         }
 
-        if result.guaranteed_empty {
-            return Ok(PyList::empty_bound(py).into_py(py));
-        }
-
+        // A checker-proved empty match is skipped inside `run_query`
+        // (`Query::match_known_empty`); the query itself still runs, since
+        // `RETURN COUNT(*)` answers one row over an empty match.
         let rt = self.runtime();
         let result = rt.run_query(&q, limit);
 

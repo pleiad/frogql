@@ -511,6 +511,17 @@ Regression tests for these live in `tests/it/parser_test.rs` (`test_lexer_*`).
 
 The checker walks each `PathPattern` and produces a `(PathType, TypeEnvironment)` pair. `PathType` tracks the *shape* of a single concatenation and is the source of the `guaranteed_empty` short-circuit. `TypeEnvironment` tracks variable bindings.
 
+**`guaranteed_empty` empties the binding table, not the answer.** The
+verdict is recorded on the compiled query (`Query::match_known_empty`) and
+`Runtime::run_query` skips evaluating the match chain on its own; every
+caller still runs the query. Over an empty table a RETURN with a row
+aggregate and no GROUP BY yields one row (`COUNT(*)` is 0, `SUM` null).
+Until 2026-12 the REPL, `Connection` and the three bindings each returned
+before running the query, so `MATCH … WHERE 1 RETURN COUNT(*)` answered no
+rows with the checker on and one row with it off. A new frontend must not
+reintroduce that early return. Pinned by
+`tests/it/known_empty_projection_test.rs`.
+
 For multi-clause queries (`MATCH … MATCH …`, with or without `OPTIONAL`), `check_match_chain` threads the environment through the chain but does NOT propagate `PathType` across matches — joins and left-joins produce independent paths. The first match's path stays as the chain's path for short-circuit purposes; later matches contribute only via the environment.
 
 Two key environment operators (`src/typing/type_environment.rs`):

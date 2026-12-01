@@ -659,6 +659,12 @@ impl<'g, G: GraphAccess + 'g> Runtime<'g, G> {
     /// Evaluate the match chain, applying a `NEAREST` clause if there is
     /// one. Rows come back nearest-first with the distance bound.
     fn run_match_chain_or_nearest(&self, query: &Query, limit: usize) -> IntermediateResult {
+        // The type checker proved the chain binds nothing: skip it, and let
+        // the projection run over the empty table (a row aggregate still
+        // yields its one row there).
+        if query.match_known_empty {
+            return IntermediateResult::new(Vec::new());
+        }
         let clause = match &query.nearest {
             Some(c) => c,
             None => return self.run_match_chain(query, limit),
@@ -1015,11 +1021,12 @@ impl<'g, G: GraphAccess + 'g> Runtime<'g, G> {
         // the whole match, so the btree-driven ORDER BY path — which
         // bypasses the match chain and cuts in key order — cannot run
         // alongside it.
-        let real_rows = if has_order && !force_off && query.nearest.is_none() {
-            self.try_btree_ltj_real(query, limit)
-        } else {
-            None
-        };
+        let real_rows =
+            if has_order && !force_off && query.nearest.is_none() && !query.match_known_empty {
+                self.try_btree_ltj_real(query, limit)
+            } else {
+                None
+            };
         self.last_btree_walk.set(real_rows.is_some());
 
         let return_items = match &query.returns {

@@ -94,6 +94,20 @@ fn numbers_still_widen() {
     assert_eq!(r[0][0], Value::Str("bob".into()));
 }
 
+/// The checker must not prove an int/float comparison empty. It did, for
+/// `=` as well as `<`, because `meet(int, float)` is ⊥; the REPL and the
+/// bindings act on that verdict, so they answered no rows.
+#[test]
+fn int_float_comparison_is_not_proven_empty() {
+    for q in [
+        "MATCH (a:P) WHERE a.n > a.f RETURN a.name",
+        "MATCH (a:P) WHERE a.n = a.f RETURN a.name",
+    ] {
+        let r = frogql::compile_query_with_diagnostics_with(&schema(), q).unwrap();
+        assert!(!r.guaranteed_empty, "{q}: proven empty");
+    }
+}
+
 /// Widening the domain must not make everything comparable: two types
 /// with no common domain are still a type error, reported rather than
 /// silently `false`.

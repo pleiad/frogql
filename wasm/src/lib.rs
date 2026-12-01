@@ -455,10 +455,9 @@ impl Connection {
             .map_err(|e| e.message())?;
         let q = compiled.query;
 
-        if compiled.guaranteed_empty {
-            return Ok(Json::Array(vec![]));
-        }
-
+        // A checker-proved empty match is skipped inside `run_query`
+        // (`Query::match_known_empty`); the query itself still runs, since
+        // `RETURN COUNT(*)` answers one row over an empty match.
         let rt = Runtime::with_triple_index(store, self.triple_index_arc());
         let rows = match rt.run_query(&q, limit) {
             QueryResult::Projected(rows) => {

@@ -64,6 +64,7 @@ mod group_variable_test;
 mod ic7_test;
 mod iso_expr_test;
 mod iso_multiplicity_test;
+mod known_empty_projection_test;
 mod lattice_proptest;
 mod lazy_mut_test;
 mod lean_alignment_test;

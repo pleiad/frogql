@@ -39,7 +39,28 @@ impl BinOp {
     fn eq_consistent(ty1: &SimpleType, ty2: &SimpleType) -> bool {
         *ty1 == SimpleType::Null
             || *ty2 == SimpleType::Null
-            || !SimpleType::meet(ty1, ty2).is_empty()
+            || !SimpleType::meet(&Self::widen_numbers(ty1), &Self::widen_numbers(ty2)).is_empty()
+    }
+
+    /// An int or a float stands for either number, for the two
+    /// consistency tests only.
+    ///
+    /// The runtime compares numbers across the int/float split (`1 = 1.0`
+    /// and `2 > 0.5` are true), but the lattice keeps the two apart, so
+    /// `meet(int, float)` is ⊥. Testing consistency on the bare meet typed
+    /// `WHERE a.n > a.f` (an int and a float property) as ⊥, and the
+    /// checker declared the match empty. The REPL and the bindings then
+    /// answered no rows while the runtime would have found them.
+    fn widen_numbers(t: &SimpleType) -> SimpleType {
+        match t {
+            SimpleType::Z | SimpleType::F => {
+                SimpleType::Union(Box::new(SimpleType::Z), Box::new(SimpleType::F))
+            }
+            SimpleType::Union(a, b) => {
+                SimpleType::union(&Self::widen_numbers(a), &Self::widen_numbers(b))
+            }
+            other => other.clone(),
+        }
     }
 
     /// Whether two types share an orderable domain, so `<` between them
@@ -59,7 +80,7 @@ impl BinOp {
         if *ty1 == SimpleType::Null || *ty2 == SimpleType::Null {
             return true;
         }
-        let common = SimpleType::meet(ty1, ty2);
+        let common = SimpleType::meet(&Self::widen_numbers(ty1), &Self::widen_numbers(ty2));
         !common.is_empty() && Self::orderable(&common)
     }
 

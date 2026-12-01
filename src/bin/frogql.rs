@@ -572,12 +572,10 @@ fn main() {
                             for w in &r.warnings {
                                 eprintln!("warning: {w}");
                             }
-                            if r.guaranteed_empty {
-                                eprintln!(
-                                    "0 rows (typechecker: guaranteed empty, runtime skipped)"
-                                );
-                                continue;
-                            }
+                            // A checker-proved empty match still runs the
+                            // query: `run_query` skips the match itself
+                            // (`Query::match_known_empty`), and a row
+                            // aggregate answers one row over the empty table.
                             r.query
                         }
                         Err(frogql::CompileError::Parse(e)) => {
@@ -635,6 +633,13 @@ fn main() {
             continue;
         }
 
+        // Say when the checker spared the match, so the time printed is
+        // not read as the cost of evaluating it.
+        let skipped = if query.match_known_empty {
+            "; typechecker: match guaranteed empty, not evaluated"
+        } else {
+            ""
+        };
         // A cap the engine actually hit: the answer may go on past here,
         // and a bare row count would read as the whole of it.
         let capped = |n: usize| -> String {
@@ -663,7 +668,7 @@ fn main() {
                     emit(&render_table(&headers, &str_rows), pager);
                 }
                 eprintln!(
-                    "{} rows ({:.3}s){}",
+                    "{} rows ({:.3}s{skipped}){}",
                     rows.len(),
                     elapsed.as_secs_f64(),
                     capped(rows.len())
@@ -672,7 +677,7 @@ fn main() {
             QueryResult::Raw(ir) => {
                 emit(&render_raw_table(&store, &ir), pager);
                 eprintln!(
-                    "{} rows ({:.3}s){}",
+                    "{} rows ({:.3}s{skipped}){}",
                     ir.rows.len(),
                     elapsed.as_secs_f64(),
                     capped(ir.rows.len())

@@ -73,7 +73,11 @@ impl std::fmt::Display for CompileError {
 }
 
 /// Successful compile. `guaranteed_empty` is the typechecker's
-/// emptiness verdict (§10); when true, callers may skip the runtime.
+/// emptiness verdict (§10): the match chain binds no row. It is also
+/// recorded on the query (`Query::match_known_empty`), so the runtime
+/// skips the chain on its own. Callers must still run the query: over an
+/// empty binding table a RETURN with a row aggregate yields one row
+/// (`COUNT(*)` is 0), and skipping the query would drop it.
 #[derive(Debug, Clone)]
 pub struct CompileResult {
     pub query: Query,
@@ -125,8 +129,10 @@ fn compile_parsed(
     }
     let warnings = tc.warnings;
     let guaranteed_empty = r.empty;
+    let mut query = optimize_query(q, schema, cfg);
+    query.match_known_empty = guaranteed_empty;
     Ok(CompileResult {
-        query: optimize_query(q, schema, cfg),
+        query,
         warnings,
         guaranteed_empty,
     })
