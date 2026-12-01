@@ -172,12 +172,15 @@ formatted as Kuzu LIST literals (`[a,b,c]`). Then COPY FROM the
 augmented CSV. Same data model as gqlite's LDBC loader (which
 surfaces these as `Value::List` properties on Person).
 
-### 4. `knows` is materialized in both directions at load time
+### 4. `knows` is stored once per pair; queries match it undirected
 
-LDBC's `person_knows_person_0_0.csv` records each pair once. Kuzu
-has no undirected REL TABLE primitive, so we generate a reversed CSV
-in `setup.py` and COPY it into the same `knows` table. Same
-convention used by every other system in the cross-system bench.
+LDBC's `person_knows_person_0_0.csv` records each pair once, and
+`setup.py` (`load_knows`) COPYs it forward only: 14 073 edges at SF0.1,
+the CSV's row count. Queries match it any-direction (`-[:knows]-`),
+which finds each pair once per orientation, as froGQL's `~[:knows]~`
+does. (An earlier version of this note said both directions were
+materialized; the loader does not do that, and doing it would double
+every any-direction match.)
 
 ### 5. PreparedStatement API is deprecated; we use `execute(query_str, params)`
 
@@ -249,7 +252,7 @@ row-content hash oracle.
   `.get_next()` returns Python-native types (int / float / str /
   None / list). No custom converters needed for IC2's column types.
 
-## Additional ICs (IC1, IC3, IC4, IC7, IC12, IC13)
+## Additional ICs (IC1, IC3, IC4, IC7, IC12, IC13, IC14)
 
 The cross-system set grew from {2,5,6,8,9,11} to every IC frogQL
 implements. The translations for the new six are written from the
@@ -280,6 +283,23 @@ notes:
 - **IC12** (`ic12.cypher`) — recursive `isSubclassOf*0..10`,
   `collect(DISTINCT tag.name)` list column. **Row-hash match NOT
   expected** (list element order).
+- **IC14 — trusted connection paths** (`ic14.cypher`): `-[:knows* ALL SHORTEST 1..30]-`, then the path's
+  id list (`list_transform(nodes(p), n -> n.id)`), whose consecutive
+  pairs are re-matched by id, since a list element cannot be bound as a
+  node pattern. Grouped by the id list, which names the path. The toml sums
+  a weight over every knows-adjacent ordered pair of persons on each
+  shortest path (`pe1 IN NODES(path) AND pe2 IN NODES(path)`). On a
+  shortest path only consecutive persons can know each other (a
+  shortcut would make it shorter), so the translation walks the path's
+  steps and counts both directions of each: the same pairs. Each
+  `VALUE { OPTIONAL MATCH … RETURN COUNT(c) * w }` becomes a `COUNT { }`
+  subquery per direction. Checked locally against froGQL: the same
+  rows on all 15 parameter rows. Hashes differ on 3 rows only by the
+  order of tied `pathWeight`s (the toml orders by weight alone).
+- **List cells in the row hash.** `run.py` prints list and struct cells
+  in froGQL's Rust Debug form (`_lib/frogql_debug.py`, shared with the
+  Neo4j runner), so a list column no longer hashes apart from froGQL's
+  for formatting alone.
 
 The list/struct ICs are kept for their latency signal; the row oracle
 will (correctly) flag the column-encoding divergence — record it,

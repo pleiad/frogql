@@ -105,6 +105,14 @@ support is unconfirmed:
   + COLLECT_LIST(DISTINCT).** The `tagNames` list column's element
   order can differ → row-hash may not match.
 
+- **IC14** — **no translation.** The canonical GQL (ALL SHORTEST named
+  path, `NODES(path)`, list comprehension, two `VALUE { MATCH …
+  OPTIONAL MATCH … RETURN COUNT(…) * w }` subqueries, `GROUP BY path`)
+  was tried verbatim on Grafeo 0.5.34 (2026-12-01): its parser rejects
+  the `VALUE` body ("VALUE subquery requires a RETURN clause"), with or
+  without the comments. Neo4j and Kuzu run IC14 with the same rows as
+  froGQL; Grafeo shows up as `[FAIL] grafeo.ic14` in `skipped.log`.
+
 Where a dependency is unsupported, the runner errors cleanly and the
 orchestrator logs the (system, IC) in `skipped.log`; that is the
 expected outcome to record, not a regression to hide.

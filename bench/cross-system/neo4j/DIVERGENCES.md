@@ -99,6 +99,17 @@ Per-IC notes beyond the table:
 - **IC13 — disconnected pairs**: endpoints matched first, then
   OPTIONAL shortestPath, so a no-path pair still yields one row with
   -1 (the toml's `CASE WHEN PATH_LENGTH(path) IS NULL`).
+- **IC14 — trusted connection paths** (`ic14.cypher`): `allShortestPaths(… -[:knows*0..]- …)` and one
+  `CALL (path) { }` per path. The toml sums
+  a weight over every knows-adjacent ordered pair of persons on each
+  shortest path (`pe1 IN NODES(path) AND pe2 IN NODES(path)`). On a
+  shortest path only consecutive persons can know each other (a
+  shortcut would make it shorter), so the translation walks the path's
+  steps and counts both directions of each: the same pairs. Each
+  `VALUE { OPTIONAL MATCH … RETURN COUNT(c) * w }` becomes a `COUNT { }`
+  subquery per direction. Checked locally against froGQL: the same
+  rows on all 15 parameter rows. Hashes differ on 3 rows only by the
+  order of tied `pathWeight`s (the toml orders by weight alone).
 
 ## 3. Row-hash oracle for structured columns
 

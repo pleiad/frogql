@@ -103,7 +103,8 @@ NODE_SCHEMA = [
 # (rel_name, FROM, TO, [attribute_decl_string])
 REL_SCHEMA_SINGLE = [
     # knows is undirected per LDBC. Kuzu has no undirected REL TABLE;
-    # we materialize both directions in load_edges_knows.
+    # load_knows stores each pair once and queries match it
+    # any-direction (`-[:knows]-`).
     ("knows",        "Person",   "Person",       "creationDate INT64"),
     ("hasModerator", "Forum",    "Person",       None),
     ("hasMember",    "Forum",    "Person",       "joinDate INT64"),
