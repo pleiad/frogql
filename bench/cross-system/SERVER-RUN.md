@@ -66,6 +66,24 @@ Expected skips (visible in `skipped.log`, not errors):
 - graphqlite on IC1/3/4/7/12/13 (no translations — documented carve-out)
 - duckdb on everything except IC2/6/11 (in-situ baseline is 3 ICs by design)
 
+## 1a. TOPLAS figures (one command)
+
+Both figures of the TOPLAS article — cross-system latency on every IC
+froGQL implements (froGQL lazy vs Neo4j, Kuzu, MillenniumDB, Grafeo) and
+the type checker's cost per IC beside execution — plus their plots:
+
+```bash
+source bench/cross-system/.venv/bin/activate
+export MDB_BIN=~/MillenniumDB/build/Release/bin/mdb
+nohup bench/cross-system/run_toplas.sh > /tmp/toplas-bench.out 2>&1 &
+tail -f /tmp/toplas-bench.out
+```
+
+The results directory it prints holds `latency-paper.pdf`,
+`typecheck.pdf` and `typecheck-table.tex`. `--skip-cross` runs the
+type-checker figure alone (no external engine needed);
+`--systems` / `--ics` / `--iters` narrow the run.
+
 ## 1b. froGQL vs MillenniumDB only
 
 ```bash

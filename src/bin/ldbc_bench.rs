@@ -22,6 +22,16 @@
 //!                         [--queries-dir <dir>]
 //!                         [--iters N] [--warmup N]
 //!                         [--csv-dir <dir>]      # required for --backend memory
+//!                         [--typecheck-csv <out.csv>] [--typecheck-iters N]
+//!
+//! `--typecheck-csv` (lazy backend only) also measures, per param row,
+//! the compile pipeline with and without the type checker against the
+//! database's active graph type, beside the execution median the bench
+//! measures anyway. Both compiles parse, elaborate and optimise, so
+//! their difference is the checker. Columns:
+//! `query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns`,
+//! where `verdict` is `ok`, `empty` (the checker proved the query
+//! returns no row) or `rejected` (the checker refused it).
 //!
 //! Row caps live in each `bench/ldbc-queries/ic<n>.toml`'s query (the
 //! spec-faithful `LIMIT N`); there is no `--limit` flag to override.
@@ -37,13 +47,13 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 
-use frogql::compile_query_unchecked;
 use frogql::model::csv_loader;
 use frogql::model::graph_access::GraphAccess;
 use frogql::model::value::Value;
@@ -51,6 +61,8 @@ use frogql::runtime::engine::Runtime;
 use frogql::runtime::result::QueryResult;
 use frogql::store::disk::DiskGraphStore;
 use frogql::store::lazy::LazyGraphStore;
+use frogql::typing::variable_type::Schema;
+use frogql::{compile_query_unchecked, compile_query_with_diagnostics_with};
 
 // ----------------------------------------------------------- Result shape ---
 
@@ -504,7 +516,10 @@ fn print_usage(prog: &str) {
          raise it if the per-row stderr summary shows iter 0 consistently\n\
          dominating min/median.\n\
          --csv-dir is required when --backend memory is used (the .gdb path is ignored).\n\
-         --ic blocked prints the blocked-IC inventory (no bench run)."
+         --ic blocked prints the blocked-IC inventory (no bench run).\n\
+         --typecheck-csv <out.csv> (lazy only) also times the compile pipeline with and\n\
+         without the type checker per param row; --typecheck-iters N (default 200)\n\
+         compiles each way N times and keeps the median."
     );
 }
 
@@ -530,6 +545,8 @@ fn main() {
     let mut params_dir: Option<String> = None;
     let mut queries_dir = PathBuf::from("bench/ldbc-queries");
     let mut ic_arg: String = "2".to_string();
+    let mut typecheck_csv: Option<PathBuf> = None;
+    let mut typecheck_iters: usize = 200;
     let mut i = 2;
     // Helper to read the next arg as the value for the current flag.
     // Avoids panicking with index-out-of-bounds when a flag is the
@@ -579,6 +596,21 @@ fn main() {
             }
             "--ic" => {
                 ic_arg = need_value(i, "--ic").to_string();
+                i += 2;
+            }
+            "--typecheck-csv" => {
+                typecheck_csv = Some(PathBuf::from(need_value(i, "--typecheck-csv")));
+                i += 2;
+            }
+            "--typecheck-iters" => {
+                typecheck_iters = need_value(i, "--typecheck-iters")
+                    .parse()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .unwrap_or_else(|| {
+                        eprintln!("--typecheck-iters must be a positive integer");
+                        std::process::exit(1);
+                    });
                 i += 2;
             }
             "-h" | "--help" => {
@@ -682,6 +714,13 @@ fn main() {
     let rss_baseline = rss_mb(&mut sys);
     eprintln!("RSS baseline: {rss_baseline:.1} MiB");
 
+    // The checker needs the database's graph-type catalog, which only
+    // the lazy store carries.
+    if typecheck_csv.is_some() && !matches!(backend, Backend::Lazy) {
+        eprintln!("--typecheck-csv needs --backend lazy (the catalog lives there)");
+        std::process::exit(1);
+    }
+
     // Open the chosen backend once and run all selected ICs against it.
     match backend {
         Backend::Memory => {
@@ -712,6 +751,7 @@ fn main() {
                 warmup,
                 &mut sys,
                 rss_baseline,
+                None,
             );
         }
         Backend::Lazy => {
@@ -728,6 +768,22 @@ fn main() {
                 t0.elapsed().as_secs_f64()
             );
             log_rss_after_load(&mut sys, rss_baseline);
+            let mut probe = typecheck_csv.map(|path| {
+                let mut out = fs::File::create(&path).unwrap_or_else(|e| {
+                    eprintln!("cannot create {}: {e}", path.display());
+                    std::process::exit(1);
+                });
+                writeln!(
+                    out,
+                    "query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns"
+                )
+                .expect("write typecheck CSV header");
+                TypecheckProbe {
+                    schema: store.active_schema(),
+                    iters: typecheck_iters,
+                    out,
+                }
+            });
             run_targets(
                 &store,
                 backend,
@@ -738,6 +794,7 @@ fn main() {
                 warmup,
                 &mut sys,
                 rss_baseline,
+                probe.as_mut(),
             );
         }
         Backend::Disk => {
@@ -764,8 +821,61 @@ fn main() {
                 warmup,
                 &mut sys,
                 rss_baseline,
+                None,
             );
         }
+    }
+}
+
+/// State for `--typecheck-csv`: the schema the checker reads, how many
+/// compiles each way feed the median, and where the rows go.
+struct TypecheckProbe {
+    schema: Schema,
+    iters: usize,
+    out: fs::File,
+}
+
+impl TypecheckProbe {
+    /// Compile `text` `iters` times with and without the checker,
+    /// interleaved so a drift in the machine hits both sides alike, and
+    /// write one CSV row beside the row's execution median.
+    fn measure(&mut self, ic: u32, row_idx: usize, params: &str, text: &str, exec_ns: u128) {
+        let mut unchecked = Vec::with_capacity(self.iters);
+        let mut checked = Vec::with_capacity(self.iters);
+        for _ in 0..self.iters {
+            let t = Instant::now();
+            let r = compile_query_unchecked(text);
+            unchecked.push(t.elapsed().as_nanos());
+            drop(std::hint::black_box(r));
+            let t = Instant::now();
+            let r = compile_query_with_diagnostics_with(&self.schema, text);
+            checked.push(t.elapsed().as_nanos());
+            drop(std::hint::black_box(r));
+        }
+        unchecked.sort_unstable();
+        checked.sort_unstable();
+        let (verdict, warnings) = match compile_query_with_diagnostics_with(&self.schema, text) {
+            Ok(r) if r.guaranteed_empty => ("empty".to_string(), r.warnings.len()),
+            Ok(r) => ("ok".to_string(), r.warnings.len()),
+            Err(e) => {
+                // A refusal is a finding, not noise: say why on stderr,
+                // keep the CSV cell free of the separator.
+                eprintln!("  TYPECHECK REJECTED IC{ic} row={row_idx}: {}", e.message());
+                ("rejected".to_string(), 0)
+            }
+        };
+        let (u, c) = (median_of(&unchecked), median_of(&checked));
+        eprintln!(
+            "  TC   row={row_idx} unchecked={:.1}us checked={:.1}us checker={:.1}us verdict={verdict}",
+            u as f64 / 1e3,
+            c as f64 / 1e3,
+            c.saturating_sub(u) as f64 / 1e3,
+        );
+        writeln!(
+            self.out,
+            "IC{ic};{row_idx};{params};{u};{c};{verdict};{warnings};{exec_ns}"
+        )
+        .expect("write typecheck CSV row");
     }
 }
 
@@ -788,6 +898,7 @@ fn run_targets<G: GraphAccess>(
     warmup: usize,
     sys: &mut System,
     rss_baseline: f64,
+    mut probe: Option<&mut TypecheckProbe>,
 ) {
     // CSV header for stdout — same shape regardless of which IC.
     // `params` carries the substitution-param values for this row
@@ -823,6 +934,7 @@ fn run_targets<G: GraphAccess>(
             warmup,
             sys,
             &mut peak_rss,
+            probe.as_deref_mut(),
         ));
     }
 
@@ -912,6 +1024,7 @@ fn run_one_ic<G: GraphAccess>(
     warmup: usize,
     sys: &mut System,
     peak_rss: &mut f64,
+    mut probe: Option<&mut TypecheckProbe>,
 ) -> IcSummary {
     // `validate()` at load time guaranteed these are present.
     let params_file_name = q.params_file.as_ref().unwrap();
@@ -1055,6 +1168,9 @@ fn run_one_ic<G: GraphAccess>(
         }
         if let Some(med) = report(q.id, row_idx, row, &samples, last_count) {
             row_medians_ns.push(med);
+            if let Some(p) = probe.as_deref_mut() {
+                p.measure(q.id, row_idx, &row.join("|"), &query_text, med);
+            }
         }
     }
 

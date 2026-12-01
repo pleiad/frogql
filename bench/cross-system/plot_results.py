@@ -14,6 +14,22 @@ Usage:
 With no CSV arg it picks the newest results/<timestamp>/cross_system.csv.
 `--log` uses a log y-axis (useful when ICs span orders of magnitude).
 
+Paper figure (log axis, no value labels, legend under the plot, PDF too):
+
+    python plot_results.py results/<ts>/cross_system.csv --paper \
+        --systems lazy,neo4j-cypher,kuzu-cypher,millenniumdb-gql,grafeo-gql
+
+`--systems` takes the CSV's `backend` names, in legend order. A cell
+with no measurement draws no bar. With `--paper`, a `*` over a bar
+marks an IC where that system's row count disagrees with the majority
+of the plotted systems on at least one parameter row, so its latency
+is not for the same answer.
+
+`--typecheck <csv>` (the file `ldbc_bench --typecheck-csv` writes) splits
+froGQL's bar in two: its median type-checking time at the bottom, its
+evaluation time on top. froGQL's runner times evaluation only, so the
+stacked bar is what a user of froGQL waits for with the checker on.
+
 Requires matplotlib + pandas:
     pip install matplotlib pandas
 """
@@ -81,21 +97,75 @@ def latest_csv() -> Path:
     return cands[-1]
 
 
+FROGQL = "froGQL"
+CHECKER_COLOR = "#b8e0c2"
+
+
+def load_checker(path: Path) -> dict[str, float]:
+    """Median type-checking time (ms) per IC: per parameter row, the
+    checked compile minus the unchecked one (both parse, elaborate and
+    optimise), then the median over rows."""
+    tc = pd.read_csv(path, sep=";")
+    tc["checker_ms"] = (tc["checked_ns"] - tc["unchecked_ns"]).clip(lower=0) / 1e6
+    return tc.groupby("query")["checker_ms"].median().to_dict()
+
+
+def divergent_cells(df: "pd.DataFrame") -> set[tuple[str, str]]:
+    """(IC, system) pairs whose row count disagrees with the majority of
+    the plotted systems on at least one parameter row. Rows without a
+    strict majority mark nobody: a tie names no reference answer."""
+    counts = (df[df["iter"] == df.groupby(["query", "system", "row"])["iter"]
+                 .transform("min")]
+              .groupby(["query", "row", "system"])["result_count"].first())
+    marked: set[tuple[str, str]] = set()
+    for (ic, _row), per_sys in counts.groupby(level=["query", "row"]):
+        per_sys = per_sys.droplevel(["query", "row"])
+        if len(per_sys) < 2:
+            continue
+        top = per_sys.value_counts()
+        if len(top) > 1 and top.iloc[0] == top.iloc[1]:
+            continue
+        majority = top.index[0]
+        for sysname, rc in per_sys.items():
+            if rc != majority:
+                marked.add((ic, sysname))
+    return marked
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("csv", nargs="?", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=None,
                     help="output path prefix (writes <prefix>.png and .svg)")
     ap.add_argument("--log", action="store_true", help="log y-axis")
+    ap.add_argument("--systems", default=None,
+                    help="comma list of CSV backend names to plot, in legend "
+                         "order (e.g. lazy,neo4j-cypher,kuzu-cypher)")
+    ap.add_argument("--paper", action="store_true",
+                    help="paper style: log axis, no value labels, no title, "
+                         "legend below, * on divergent cells, also writes PDF")
+    ap.add_argument("--typecheck", type=Path, default=None,
+                    help="CSV from `ldbc_bench --typecheck-csv`: stack froGQL's "
+                         "median type-checking time under its evaluation time")
     args = ap.parse_args()
+    checker = load_checker(args.typecheck) if args.typecheck else None
 
     csv_path = args.csv or latest_csv()
     if not csv_path.is_file():
         sys.stderr.write(f"not found: {csv_path}\n")
         return 1
-    out_prefix = args.out or (csv_path.parent / "latency")
+    out_prefix = args.out or (csv_path.parent / ("latency-paper" if args.paper else "latency"))
 
     df = pd.read_csv(csv_path, sep=";")
+    if args.systems:
+        wanted = [s.strip() for s in args.systems.split(",") if s.strip()]
+        missing = [b for b in wanted if b not in set(df["backend"])]
+        if missing:
+            sys.stderr.write(f"warning: no rows for {missing} in {csv_path}\n")
+        df = df[df["backend"].isin(wanted)]
+        order = [SYSTEM_LABEL.get(b, b) for b in wanted]
+    else:
+        order = None
     df["ms"] = df["elapsed_ns"] / 1e6
     df["system"] = df["backend"].map(lambda b: SYSTEM_LABEL.get(b, b))
 
@@ -104,40 +174,86 @@ def main() -> int:
              .unstack("system"))
     # Order ICs numerically (IC2, IC5, ...) and systems by a stable order.
     med = med.reindex(sorted(med.index, key=lambda q: int(q.replace("IC", ""))))
-    systems = [s for s in SYSTEM_COLOR if s in med.columns] + \
-              [s for s in med.columns if s not in SYSTEM_COLOR]
+    if order:
+        systems = [s for s in order if s in med.columns]
+    else:
+        systems = [s for s in SYSTEM_COLOR if s in med.columns] + \
+                  [s for s in med.columns if s not in SYSTEM_COLOR]
+    marked = divergent_cells(df) if args.paper else set()
 
     ics = list(med.index)
     n_sys = len(systems)
     bar_w = 0.8 / max(n_sys, 1)
 
-    fig, ax = plt.subplots(figsize=(max(7, 1.6 * len(ics) + 2), 4.8))
+    if args.paper:
+        plt.rcParams.update({"font.size": 8, "pdf.fonttype": 42, "ps.fonttype": 42})
+        fig, ax = plt.subplots(figsize=(max(5.5, 0.5 * len(ics) * max(n_sys, 1) / 4 + 2.5), 2.6))
+    else:
+        fig, ax = plt.subplots(figsize=(max(7, 1.6 * len(ics) + 2), 4.8))
+    edge = dict(edgecolor="black" if args.paper else None,
+                linewidth=0.4 if args.paper else 0)
     for i, sysname in enumerate(systems):
         xs = [j + (i - (n_sys - 1) / 2) * bar_w for j in range(len(ics))]
-        ys = [med.loc[ic, sysname] if sysname in med.columns else 0 for ic in ics]
-        bars = ax.bar(xs, ys, width=bar_w, label=sysname,
-                      color=SYSTEM_COLOR.get(sysname, "#888"))
-        for x, y in zip(xs, ys):
-            if y and y == y:  # not NaN
+        ys = [med.loc[ic, sysname] for ic in ics]
+        if checker is not None and sysname == FROGQL:
+            # One bar, two blocks: checking at the bottom, so on a log
+            # axis the boundary reads off as the checking time and the
+            # top as checking + evaluation.
+            chk = [checker.get(ic, float("nan")) for ic in ics]
+            ax.bar(xs, chk, width=bar_w, label=f"{FROGQL} (type checking)",
+                   color=CHECKER_COLOR, hatch="////", **edge)
+            ax.bar(xs, ys, bottom=chk, width=bar_w, label=f"{FROGQL} (evaluation)",
+                   color=SYSTEM_COLOR[FROGQL], **edge)
+            ys = [y + c for y, c in zip(ys, chk)]
+        else:
+            ax.bar(xs, ys, width=bar_w, label=sysname,
+                   color=SYSTEM_COLOR.get(sysname, "#888"), **edge)
+        for ic, x, y in zip(ics, xs, ys):
+            if y != y:  # NaN: no measurement, no bar, no label
+                continue
+            if args.paper:
+                if (ic, sysname) in marked:
+                    ax.annotate("*", (x, y), ha="center", va="bottom", fontsize=9)
+            else:
                 ax.annotate(f"{y:.1f}", (x, y), ha="center", va="bottom",
                             fontsize=7, rotation=0)
 
     ax.set_xticks(range(len(ics)))
     ax.set_xticklabels(ics)
-    ax.set_ylabel("median latency (ms)" + (" — log scale" if args.log else ""))
-    if args.log:
+    log = args.log or args.paper
+    ax.set_ylabel("median latency (ms" + (", log scale)" if log else ")"))
+    if log:
         ax.set_yscale("log")
-    ax.set_title("LDBC SNB Interactive — cross-system median latency")
-    ax.legend(frameon=False, ncol=min(n_sys, 4), fontsize=9)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="y", alpha=0.25)
+        if checker:
+            # The checking block starts at the axis; below its smallest
+            # value the block would not show at all.
+            smallest = min((c for c in checker.values() if c > 0), default=None)
+            if smallest is not None and smallest / 2 < ax.get_ylim()[0]:
+                ax.set_ylim(bottom=smallest / 2)
+    if args.paper:
+        ax.legend(frameon=True, ncol=min(n_sys, 4), loc="upper center",
+                  bbox_to_anchor=(0.5, -0.12), fontsize=7)
+        ax.grid(axis="y", alpha=0.3, linestyle="--")
+        ax.set_axisbelow(True)
+    else:
+        ax.set_title("LDBC SNB Interactive — cross-system median latency")
+        ax.legend(frameon=False, ncol=min(n_sys, 4), fontsize=9)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="y", alpha=0.25)
     fig.tight_layout()
 
     png = out_prefix.with_suffix(".png")
     svg = out_prefix.with_suffix(".svg")
-    fig.savefig(png, dpi=150)
-    fig.savefig(svg)
+    fig.savefig(png, dpi=150, bbox_inches="tight")
+    fig.savefig(svg, bbox_inches="tight")
     sys.stderr.write(f"wrote {png}\n      {svg}\n")
+    if args.paper:
+        pdf = out_prefix.with_suffix(".pdf")
+        fig.savefig(pdf, bbox_inches="tight")
+        sys.stderr.write(f"      {pdf}\n")
+        if marked:
+            sys.stderr.write("divergent row counts (*): "
+                             + ", ".join(f"{s}@{ic}" for ic, s in sorted(marked)) + "\n")
     # Also print the median table as text.
     sys.stderr.write("\nmedian ms per IC × system:\n")
     sys.stderr.write(med.round(2).to_string() + "\n")
