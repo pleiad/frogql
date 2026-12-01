@@ -84,7 +84,10 @@ js-sys = "0.3"
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+# `unbounded_depth` only adds `Deserializer::disable_recursion_limit`,
+# which `store::catalog_io` uses to read back catalogs that releases
+# v0.5.0-v0.6.0 nested past the default limit. Parsing is unchanged.
+serde_json = { version = "1", features = ["unbounded_depth"] }
 thiserror = "2"
 rustyline = { version = "15", optional = true }
 # REPL only: Ctrl-C has to stop the running query without taking the

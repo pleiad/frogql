@@ -343,6 +343,40 @@ mod tests {
         }
     }
 
+    /// A key typed two ways stays `T1 | T2` however many instances carry
+    /// it. The fold used to add one union level per instance, so a
+    /// thousand-tag `name` mixing `str` and `int` became a thousand-deep
+    /// type, and the catalog that persisted it could not be read back.
+    #[test]
+    fn infer_mixed_type_prop_does_not_grow_with_the_instances() {
+        let mut nodes: Vec<String> = (0..1000)
+            .map(|i| {
+                format!(r#"{{"id": "t{i}", "labels": ["Tag"], "props": {{"name": "tag{i}"}}}}"#)
+            })
+            .collect();
+        nodes.push(r#"{"id": "n", "labels": ["Tag"], "props": {"name": 1984}}"#.to_string());
+        nodes.extend((0..1000).map(|i| {
+            format!(r#"{{"id": "u{i}", "labels": ["Tag"], "props": {{"name": "x{i}"}}}}"#)
+        }));
+        let json = format!(r#"{{"nodes": [{}], "edges": []}}"#, nodes.join(","));
+        let g = graph_from_json(&json);
+        let s = infer_simple_schema(&g);
+        match &s.nodes[0] {
+            VariableType::Node(d) => match &d.props {
+                PropertyType::Closed(m) => assert_eq!(
+                    m.get("name"),
+                    Some(&SimpleType::union(&SimpleType::S, &SimpleType::Z)),
+                ),
+                other => panic!("expected a closed record, got {other:?}"),
+            },
+            _ => panic!("expected Node variant"),
+        }
+        // The persisted form must round-trip through the JSON reader.
+        let encoded = serde_json::to_string(&s).expect("encode schema");
+        let _: crate::typing::variable_type::Schema =
+            serde_json::from_str(&encoded).expect("decode schema");
+    }
+
     /// A key some instances lack is `T | NULL`, not a dropped key behind
     /// a `*`. That is what the data says: a missing property reads as
     /// null, and null is a type the lattice can state.

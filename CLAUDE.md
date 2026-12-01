@@ -357,6 +357,17 @@ Lean mechanisation*). A `.gdb` written earlier keeps its **persisted**
 DEFAULT until something marks it dirty; `USE GRAPH TYPE DEFAULT`
 re-infers on demand.
 
+**The union fold must absorb a member it already holds.** Inference
+unions one instance at a time, so `SimpleType::union` checks the whole
+union spine, not only the root: `(S | Z) ∪ S` is `S | Z`. v0.5.0–v0.6.0
+checked the root only, and a property typed `str` on most nodes and
+`int` on a few (LDBC `Tag.name`) nested one level per node — 20 758 at
+SF0.1, past serde_json's recursion limit, so a freshly imported LDBC
+database could not be reopened. `catalog_io::read_catalog` repairs such
+a file on read (parse without the limit on a big-stack thread, flatten
+and de-duplicate each `Union` spine) and the next `save` stores the
+repaired form; `catalog_io` tests pin both halves.
+
 **What inference prints, the DDL accepts and the validator admits.** The
 schema-type parser takes `NULL` as an atom, a parenthesised union
 (`(STRING | INT) | NULL`, the renderer's form for a nested union) and a

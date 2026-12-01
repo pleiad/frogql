@@ -71,10 +71,30 @@ impl SimpleType {
         if *b == SimpleType::Zero {
             return a.clone();
         }
-        if a == b {
+        // Idempotence through the union spine, not only at the root:
+        // `(S | Z) ∪ S` is `S | Z`. Without it a fold that unions one
+        // instance at a time (schema inference over a property typed
+        // `str` on most nodes and `int` on a few, like LDBC's Tag.name)
+        // nested one level per node — 20 758 levels at SF0.1, past
+        // serde_json's recursion limit, so the database it wrote could
+        // not be reopened.
+        if a.has_union_member(b) {
             return a.clone();
         }
+        if b.has_union_member(a) {
+            return b.clone();
+        }
         SimpleType::Union(Box::new(a.clone()), Box::new(b.clone()))
+    }
+
+    /// `self` is `x`, or a union one of whose summands (at any depth of
+    /// the spine) is `x`. Syntactic: `S | Z` holds `S`, not `Z | S`.
+    fn has_union_member(&self, x: &SimpleType) -> bool {
+        match self {
+            _ if self == x => true,
+            SimpleType::Union(l, r) => l.has_union_member(x) || r.has_union_member(x),
+            _ => false,
+        }
     }
 
     /// Greatest lower bound. Composite types meet recursively on inner
