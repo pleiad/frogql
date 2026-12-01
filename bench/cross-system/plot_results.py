@@ -21,9 +21,12 @@ Paper figure (log axis, no value labels, legend under the plot, PDF too):
 
 `--systems` takes the CSV's `backend` names, in legend order. A cell
 with no measurement draws no bar. With `--paper`, a `*` over a bar
-marks an IC where that system's row count disagrees with the majority
-of the plotted systems on at least one parameter row, so its latency
-is not for the same answer.
+marks an IC where that system's answer disagrees with the majority of
+the plotted systems on at least one parameter row, so its latency is
+not for the same answer. The answer is the row-content hash the
+runners print (`ROW ... hash=` in `<system>.ic<n>.stderr.log`, next to
+the CSV) on ICs with scalar columns only, and the row count on ICs with
+a list or record column, which engines print differently.
 
 `--typecheck <csv>` (the file `ldbc_bench --typecheck-csv` writes) splits
 froGQL's bar in two: its median type-checking time at the bottom, its
@@ -37,6 +40,8 @@ Requires matplotlib + pandas:
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -110,24 +115,71 @@ def load_checker(path: Path) -> dict[str, float]:
     return tc.groupby("query")["checker_ms"].median().to_dict()
 
 
-def divergent_cells(df: "pd.DataFrame") -> set[tuple[str, str]]:
-    """(IC, system) pairs whose row count disagrees with the majority of
-    the plotted systems on at least one parameter row. Rows without a
+def _stem_label(stem: str) -> str:
+    """Display label for a stderr-log stem (`gqlite-lazy`, `neo4j`, ...)."""
+    if stem.startswith("gqlite"):
+        return FROGQL
+    for backend, label in SYSTEM_LABEL.items():
+        if backend.split("-")[0] == stem:
+            return label
+    return stem
+
+
+# A cell (after a row start or the \x1f cell separator) printed by
+# Rust's Debug of a list, record or path value.
+STRUCTURED_RE = re.compile(r"(?:^|[\x1f\n])(?:List|Record|Path)\(")
+
+
+def load_answers(results_dir: Path) -> tuple[dict, set[str]]:
+    """Per-row answer hashes from the runners' `ROW ... hash=` stderr
+    lines, keyed `{(IC, row): {label: hash}}`, plus the ICs whose
+    froGQL rows hold a list, record or path cell. Engines print those
+    cells differently, so on such an IC equal answers can hash apart
+    and only the row count is comparable."""
+    from compare_results import collect_row_hashes
+    answers: dict[tuple[str, int], dict[str, str]] = {}
+    for stem, rows in collect_row_hashes(results_dir).items():
+        for key, (_count, h) in rows.items():
+            answers.setdefault(key, {})[_stem_label(stem)] = h
+    structured: set[str] = set()
+    for f in results_dir.glob("gqlite*.ic*.rows.jsonl"):
+        ic = "IC" + f.name.split(".ic")[1].split(".")[0]
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                blob = json.loads(line).get("rows", "")
+            except ValueError:
+                continue
+            if STRUCTURED_RE.search(blob):
+                structured.add(ic)
+                break
+    return answers, structured
+
+
+def divergent_cells(df: "pd.DataFrame", answers: dict | None = None,
+                    structured: set[str] = frozenset()) -> set[tuple[str, str]]:
+    """(IC, system) pairs whose answer disagrees with the majority of
+    the plotted systems on at least one parameter row. The answer is the
+    row-content hash where every system on that row has one and the IC
+    has only scalar columns, the row count otherwise (a same-count wrong
+    answer, e.g. a constant, is caught only by the hash). Rows without a
     strict majority mark nobody: a tie names no reference answer."""
     counts = (df[df["iter"] == df.groupby(["query", "system", "row"])["iter"]
                  .transform("min")]
               .groupby(["query", "row", "system"])["result_count"].first())
     marked: set[tuple[str, str]] = set()
-    for (ic, _row), per_sys in counts.groupby(level=["query", "row"]):
+    for (ic, row), per_sys in counts.groupby(level=["query", "row"]):
         per_sys = per_sys.droplevel(["query", "row"])
         if len(per_sys) < 2:
             continue
+        hashes = (answers or {}).get((ic, int(row)), {})
+        if ic not in structured and all(s in hashes for s in per_sys.index):
+            per_sys = pd.Series({s: hashes[s] for s in per_sys.index})
         top = per_sys.value_counts()
         if len(top) > 1 and top.iloc[0] == top.iloc[1]:
             continue
         majority = top.index[0]
-        for sysname, rc in per_sys.items():
-            if rc != majority:
+        for sysname, ans in per_sys.items():
+            if ans != majority:
                 marked.add((ic, sysname))
     return marked
 
@@ -179,7 +231,11 @@ def main() -> int:
     else:
         systems = [s for s in SYSTEM_COLOR if s in med.columns] + \
                   [s for s in med.columns if s not in SYSTEM_COLOR]
-    marked = divergent_cells(df) if args.paper else set()
+    if args.paper:
+        answers, structured = load_answers(csv_path.parent)
+        marked = divergent_cells(df, answers, structured)
+    else:
+        marked = set()
 
     ics = list(med.index)
     n_sys = len(systems)
@@ -252,7 +308,7 @@ def main() -> int:
         fig.savefig(pdf, bbox_inches="tight")
         sys.stderr.write(f"      {pdf}\n")
         if marked:
-            sys.stderr.write("divergent row counts (*): "
+            sys.stderr.write("divergent answers (*): "
                              + ", ".join(f"{s}@{ic}" for ic, s in sorted(marked)) + "\n")
     # Also print the median table as text.
     sys.stderr.write("\nmedian ms per IC × system:\n")

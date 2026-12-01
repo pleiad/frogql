@@ -28,7 +28,11 @@
 #   --warmup N        warmup iterations per parameter row (default 2)
 #   --tc-iters N      compiles each way per row for figure 2 (default 500)
 #   --skip-cross      only figure 2 (no external engines needed)
-#   anything else     passed through to run_server.sh (e.g. --install-deps)
+#   --plots-only DIR  redraw the plots of an earlier run's results dir
+#                     (no benchmark; needs matplotlib + pandas only)
+#   --install-deps    also install matplotlib + pandas if missing; passed
+#                     through to run_server.sh, which installs the engines'
+#   anything else     passed through to run_server.sh
 #
 # Output: bench/cross-system/results/<timestamp>/ with
 #   cross_system.csv, comparison.txt, memory.csv   (figure 1 data)
@@ -47,6 +51,8 @@ ITERS=10
 WARMUP=2
 TC_ITERS=500
 SKIP_CROSS=0
+PLOTS_ONLY=""
+INSTALL_DEPS=0
 PASSTHROUGH=()
 
 while [[ $# -gt 0 ]]; do
@@ -57,6 +63,8 @@ while [[ $# -gt 0 ]]; do
         --warmup)     WARMUP="$2"; shift 2 ;;
         --tc-iters)   TC_ITERS="$2"; shift 2 ;;
         --skip-cross) SKIP_CROSS=1; shift ;;
+        --plots-only) PLOTS_ONLY="$2"; shift 2 ;;
+        --install-deps) INSTALL_DEPS=1; PASSTHROUGH+=("$1"); shift ;;
         -h|--help)
             awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
             exit 0 ;;
@@ -66,6 +74,20 @@ done
 
 cd "$REPO_ROOT"
 GDB="bench/data/ldbc-sf0.1.gdb"
+
+# The plots run last, after hours of benchmark. Check their deps first,
+# so a missing one fails now and not at the end.
+PY=$(command -v python || command -v python3)
+if ! "$PY" -c "import matplotlib, pandas" 2>/dev/null; then
+    if [[ $INSTALL_DEPS -eq 1 ]]; then
+        "$PY" -m pip install matplotlib pandas
+    else
+        echo "FATAL: the plots need matplotlib + pandas in $PY. Run:" >&2
+        echo "  $PY -m pip install matplotlib pandas" >&2
+        echo "or pass --install-deps." >&2
+        exit 1
+    fi
+fi
 
 # CSV `backend` name each runner writes, for the plot's --systems.
 backend_of() {
@@ -82,7 +104,11 @@ backend_of() {
 }
 
 # --- Figure 1: cross-system latency ---------------------------------
-if [[ $SKIP_CROSS -eq 0 ]]; then
+if [[ -n "$PLOTS_ONLY" ]]; then
+    OUT="${PLOTS_ONLY%/}"
+    [[ -f "$OUT/typecheck.csv" ]] || { echo "FATAL: no $OUT/typecheck.csv" >&2; exit 1; }
+    [[ -f "$OUT/cross_system.csv" ]] || SKIP_CROSS=1
+elif [[ $SKIP_CROSS -eq 0 ]]; then
     before=$(ls -1d "$SCRIPT_DIR"/results/*/ 2>/dev/null | sort | tail -1 || true)
     bash "$SCRIPT_DIR/run_server.sh" --systems "$SYSTEMS" --ics "$ICS" \
         --iters "$ITERS" --warmup "$WARMUP" --backends lazy \
@@ -103,13 +129,15 @@ fi
 echo "results: $OUT"
 
 # --- Figure 2: type-checker cost per IC -----------------------------
-echo ""
-echo "=== Type checker vs execution (froGQL, lazy) ==="
-./target/release/ldbc_bench "$GDB" --backend lazy --ic "$ICS" \
-    --iters "$ITERS" --warmup "$WARMUP" \
-    --typecheck-csv "$OUT/typecheck.csv" --typecheck-iters "$TC_ITERS" \
-    > "$OUT/typecheck-exec.csv" 2> "$OUT/typecheck.log"
-grep -E "REJECTED|IC[0-9]+: [0-9]+ rows|done" "$OUT/typecheck.log" || true
+if [[ -z "$PLOTS_ONLY" ]]; then
+    echo ""
+    echo "=== Type checker vs execution (froGQL, lazy) ==="
+    ./target/release/ldbc_bench "$GDB" --backend lazy --ic "$ICS" \
+        --iters "$ITERS" --warmup "$WARMUP" \
+        --typecheck-csv "$OUT/typecheck.csv" --typecheck-iters "$TC_ITERS" \
+        > "$OUT/typecheck-exec.csv" 2> "$OUT/typecheck.log"
+    grep -E "REJECTED|IC[0-9]+: [0-9]+ rows|done" "$OUT/typecheck.log" || true
+fi
 
 # --- Plots -----------------------------------------------------------
 echo ""
@@ -121,11 +149,11 @@ if [[ $SKIP_CROSS -eq 0 ]]; then
     done
     # froGQL's bar stacks its type-checking time (figure 2's data) under
     # its evaluation time; the other systems' bars are single blocks.
-    python "$SCRIPT_DIR/plot_results.py" "$OUT/cross_system.csv" --paper \
+    "$PY" "$SCRIPT_DIR/plot_results.py" "$OUT/cross_system.csv" --paper \
         --systems "$plot_systems" --typecheck "$OUT/typecheck.csv" \
         --out "$OUT/latency-paper"
 fi
-python "$SCRIPT_DIR/plot_typecheck.py" "$OUT/typecheck.csv" --latex \
+"$PY" "$SCRIPT_DIR/plot_typecheck.py" "$OUT/typecheck.csv" --latex \
     --out "$OUT/typecheck" > "$OUT/typecheck-table.tex"
 
 echo ""

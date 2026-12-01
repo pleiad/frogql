@@ -84,6 +84,14 @@ The results directory it prints holds `latency-paper.pdf`,
 type-checker figure alone (no external engine needed);
 `--systems` / `--ics` / `--iters` narrow the run.
 
+The plots need `matplotlib` and `pandas` in the active Python. The script
+checks for them before the benchmark starts; `--install-deps` installs
+them. To redraw the plots of a finished run without running it again:
+
+```bash
+bench/cross-system/run_toplas.sh --plots-only bench/cross-system/results/<timestamp>
+```
+
 ## 1b. froGQL vs MillenniumDB only
 
 ```bash
