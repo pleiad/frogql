@@ -6,6 +6,8 @@
 #   (1) a WHERE condition that cannot be Boolean -> the match is skipped
 #   (2) EXISTS over a body the schema rules out  -> folded to false
 #   (3) NOT EXISTS over the same body            -> folded to true
+#   (4) OPTIONAL MATCH over a body that cannot match -> not evaluated;
+#       its new variables are bound to null
 #   (c) NOT EXISTS over a body that can match    -> control: no rewrite,
 #       so both modes should take the same time
 #
@@ -25,7 +27,7 @@
 #
 # Output in DIR:
 #   rewrites.csv        one line per (mode, run, query): ms, rows, answer
-#   rewrites-table.tex  the table's three body rows, medians, ready to paste
+#   rewrites-table.tex  the table's four body rows, medians, ready to paste
 
 set -euo pipefail
 
@@ -64,6 +66,7 @@ MATCH (p:Person) RETURN COUNT(*)
 MATCH (p:Person)~[:knows]~(f:Person)<-[:hasCreator]-(m:Comment) WHERE m.length > 'a' RETURN COUNT(*)
 MATCH (p:Person)~[:knows]~(f:Person) WHERE EXISTS { MATCH (f)-[:workAt]->(t:Tag) } RETURN COUNT(*)
 MATCH (p:Person)~[:knows]~(f:Person) WHERE NOT EXISTS { MATCH (f)-[:workAt]->(t:Tag) } RETURN COUNT(*)
+MATCH (p:Person)~[:knows]~(f:Person) OPTIONAL MATCH (f)-[:workAt]->(t:Tag) RETURN COUNT(t)
 MATCH (p:Person)~[:knows]~(f:Person) WHERE NOT EXISTS { MATCH (f)-[:workAt]->(t:Company) } RETURN COUNT(*)
 .quit
 EOF
@@ -87,7 +90,7 @@ import re, statistics as st, sys
 from pathlib import Path
 
 raw, out = Path(sys.argv[1]), Path(sys.argv[2])
-NAMES = ["warmup", "q1", "q2", "q3", "control"]
+NAMES = ["warmup", "q1", "q2", "q3", "q4", "control"]
 # The REPL appends a note when the checker proved the match empty and the
 # runtime skipped it; the query still runs (a COUNT(*) answers 0).
 RESULT = re.compile(r"^(\d+) rows \(([\d.]+)s(; typechecker: match guaranteed empty, not evaluated)?\)")
@@ -110,7 +113,7 @@ for block in raw.read_text().split("=== ")[1:]:
         if m:
             answer = "|".join(d.strip() for d in data
                               if d.strip() and not set(d.strip()) <= {"-"}
-                              and d.strip() != "COUNT(*)")
+                              and d.strip() not in ("COUNT(*)", "COUNT(t)"))
             ms = "skip" if m.group(3) else f"{float(m.group(2)) * 1000:.0f}"
             if k < len(NAMES):
                 records.append((mode, run, NAMES[k], ms, m.group(1), answer))
@@ -151,9 +154,10 @@ for q in NAMES[1:]:
     fmt = lambda v: v if v == "skip" else f"{v:.1f}"
     print(f"{q:8} {fmt(c):>10} {fmt(u):>10}   {ac} / {au}{flag}")
 
-rows = {"q1": r"(1) & empty clause sequence $\Rightarrow$ no rows & \cref{theorem:clauses-emptiness}",
+rows = {"q1": r"(1) & empty clause sequence $\Rightarrow$ empty table & \cref{theorem:clauses-emptiness}",
         "q2": r"(2) & $\pexists{Q}$, $Q$ empty $\Rightarrow$ \textsf{false} & \cref{theorem:query-emptiness}",
-        "q3": r"(3) & $\pnotexists{Q}$, $Q$ empty $\Rightarrow$ \textsf{true} & \cref{theorem:query-emptiness}"}
+        "q3": r"(3) & $\pnotexists{Q}$, $Q$ empty $\Rightarrow$ \textsf{true} & \cref{theorem:query-emptiness}",
+        "q4": r"(4) & $\qoptional{Q}$, $Q$ empty $\Rightarrow$ nulls & \cref{theorem:query-emptiness}"}
 with open(out / "rewrites-table.tex", "w") as f:
     for q, lead in rows.items():
         f.write(f"    {lead} & {tex(med('checked', q))} & {tex(med('unchecked', q))} \\\\\n")
