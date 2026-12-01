@@ -243,7 +243,9 @@ def main() -> int:
 
     if args.paper:
         plt.rcParams.update({"font.size": 8, "pdf.fonttype": 42, "ps.fonttype": 42})
-        fig, ax = plt.subplots(figsize=(max(5.5, 0.5 * len(ics) * max(n_sys, 1) / 4 + 2.5), 2.6))
+        # The text width of a one-column paper (ACM acmsmall), so LaTeX
+        # does not shrink the 8 pt labels; a wider canvas came out tiny.
+        fig, ax = plt.subplots(figsize=(5.5, 2.8))
     else:
         fig, ax = plt.subplots(figsize=(max(7, 1.6 * len(ics) + 2), 4.8))
     edge = dict(edgecolor="black" if args.paper else None,

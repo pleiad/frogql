@@ -81,8 +81,11 @@ def main() -> int:
     xs = range(len(ics))
     ax.bar([x - w / 2 for x in xs], per_ic["exec_ms"], width=w,
            label="query execution", color="#2c8a3e", edgecolor="black", linewidth=0.4)
+    # Same colours as froGQL's stacked bar in plot_results.py, so the two
+    # figures read the same way side by side.
     ax.bar([x + w / 2 for x in xs], per_ic["checker_ms"], width=w,
-           label="type checking", color="#c2792e", edgecolor="black", linewidth=0.4)
+           label="type checking", color="#b8e0c2", hatch="////",
+           edgecolor="black", linewidth=0.4)
     ax.set_xticks(list(xs))
     ax.set_xticklabels([ic + ("$^\\dagger$" if ic in ext else "") for ic in ics])
     ax.set_yscale("log")
