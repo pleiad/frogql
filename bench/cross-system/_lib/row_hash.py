@@ -8,7 +8,8 @@ Cell encoding:
     None  → "\\x00"
     bool  → "true" / "false"
     int   → decimal
-    float → repr (matches Rust's `{}` for finite f64)
+    float → repr (matches Rust's `{:?}` for finite f64; `{}` would print
+            13.0 as `13`)
     str   → rstripped (loaders disagree on trailing whitespace; the
             oracle compares semantic equivalence, not formatting)
     other → repr() fallback

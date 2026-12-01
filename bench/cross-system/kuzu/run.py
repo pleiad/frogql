@@ -54,6 +54,9 @@ REPO_ROOT = HERE.parent.parent.parent
 # the same logical row set.
 sys.path.insert(0, str(HERE.parent / "_lib"))
 from row_hash import canonicalize_and_hash, append_rows_jsonl  # noqa: E402
+# List and struct cells printed in froGQL's Rust Debug form, as the Neo4j
+# runner and ldbc_bench print them, so equal answers hash equal.
+from frogql_debug import encode_rows_for_hash  # noqa: E402
 
 PARAMS_DIR = (
     REPO_ROOT
@@ -292,7 +295,7 @@ def main() -> int:
             # Single ROW line: count + shape (informational) + hash
             # (the strong cross-system oracle). The hash subsumes
             # any per-column-type shape contract — see Rust mirror.
-            rows_blob, row_hash = canonicalize_and_hash(iter0_rows or [])
+            rows_blob, row_hash = canonicalize_and_hash(encode_rows_for_hash(iter0_rows or []))
             sys.stderr.write(
                 f"  ROW row={row_idx} count={actual_count} "
                 f"shape={actual_shape} hash={row_hash}\n"

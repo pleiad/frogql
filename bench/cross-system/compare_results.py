@@ -409,6 +409,10 @@ def main() -> int:
                     "gqlite-disk",
                 ):
                     return "gqlite"
+                # froGQL through its Python package: the CSV backend
+                # and the stderr stem name the same runner.
+                if s in ("frogql-python", "frogql-py"):
+                    return "frogql-py"
                 if s == "graphqlite-cypher":
                     return "graphqlite"
                 if s == "kuzu-cypher":

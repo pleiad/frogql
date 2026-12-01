@@ -134,7 +134,11 @@ fn canonicalize_cell(v: &Value) -> String {
         Value::Bool(true) => "true".to_string(),
         Value::Bool(false) => "false".to_string(),
         Value::Int(n) => n.to_string(),
-        Value::Float(f) => f.to_string(),
+        // Debug, not Display: Display prints a whole float as `13`, while
+        // every Python runner prints `repr(13.0)`, `13.0`, so equal answers
+        // hashed apart (IC14's pathWeight). Debug keeps the `.0` and is
+        // otherwise the same shortest round-trip form as Python's repr.
+        Value::Float(f) => format!("{f:?}"),
         Value::Str(s) => s.trim_end().to_string(),
         other => format!("{other:?}"),
     }
@@ -1267,6 +1271,15 @@ mod tests {
     #[test]
     fn median_single_value() {
         assert_eq!(median_of(&[42]), 42);
+    }
+
+    // --- row hash ---
+
+    #[test]
+    fn float_cells_print_like_python_repr() {
+        assert_eq!(canonicalize_cell(&Value::Float(13.0)), "13.0");
+        assert_eq!(canonicalize_cell(&Value::Float(18.5)), "18.5");
+        assert_eq!(canonicalize_cell(&Value::Float(0.1)), "0.1");
     }
 
     // --- substitute ---

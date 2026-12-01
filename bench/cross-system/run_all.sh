@@ -181,7 +181,7 @@ fi
 
 # Systems registered here. Order is per-system bench order; doesn't
 # affect comparison since compare_results.py sorts independently.
-ALL_SYSTEMS=(gqlite graphqlite kuzu grafeo neo4j duckdb millenniumdb)
+ALL_SYSTEMS=(gqlite frogql-py graphqlite kuzu grafeo neo4j duckdb millenniumdb)
 
 if [[ -n "$ONLY" ]]; then
     IFS=',' read -ra SYSTEMS <<<"$ONLY"
@@ -354,6 +354,7 @@ declare -A REBUILD_FLAG=(
 # and errors cleanly if the DB is genuinely missing.
 declare -A SETUP_MARKER=(
     [gqlite]="$REPO_ROOT/bench/data/ldbc-sf0.1.gdb"
+    [frogql-py]="$REPO_ROOT/bench/data/ldbc-sf0.1.gdb"
     [graphqlite]="$REPO_ROOT/bench/data/cross-system/graphqlite/ldbc-sf01.db"
     [kuzu]="$REPO_ROOT/bench/data/cross-system/kuzu/ldbc-sf01.db"
     [grafeo]="$REPO_ROOT/bench/data/cross-system/grafeo/ldbc-sf01.grafeo"
@@ -366,6 +367,7 @@ declare -A SETUP_MARKER=(
 # Each runner gets `<out_csv> --ic <n> --iters <N> --warmup <N>`.
 declare -A RUNNER=(
     [gqlite]="bash $SCRIPT_DIR/gqlite/run.sh"
+    [frogql-py]="python $SCRIPT_DIR/frogql-py/run.py"
     [graphqlite]="python $SCRIPT_DIR/graphqlite/run.py"
     [kuzu]="python $SCRIPT_DIR/kuzu/run.py"
     [grafeo]="python $SCRIPT_DIR/grafeo/run.py"

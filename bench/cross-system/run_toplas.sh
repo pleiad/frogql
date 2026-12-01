@@ -25,7 +25,12 @@
 #
 # Flags:
 #   --systems a,b,c   engines for figure 1 (default:
-#                     gqlite,neo4j,kuzu,millenniumdb,grafeo)
+#                     frogql-py,gqlite,neo4j,kuzu,millenniumdb,grafeo).
+#                     froGQL runs twice: through its Python package
+#                     (frogql-py, the interface every other engine is
+#                     timed through, and the bar in the figure) and
+#                     through its Rust API (gqlite, kept in the CSV for
+#                     reference)
 #   --ics 1,2,...     ICs (default: every implemented one, 1-9 and 11-14)
 #   --iters N         measured iterations per parameter row (default 10)
 #   --warmup N        warmup iterations per parameter row (default 2)
@@ -49,7 +54,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-SYSTEMS="gqlite,neo4j,kuzu,millenniumdb,grafeo"
+SYSTEMS="frogql-py,gqlite,neo4j,kuzu,millenniumdb,grafeo"
 ICS="1,2,3,4,5,6,7,8,9,11,12,13,14"
 ITERS=10
 WARMUP=2
@@ -97,6 +102,7 @@ fi
 backend_of() {
     case "$1" in
         gqlite)       echo lazy ;;
+        frogql-py)    echo frogql-python ;;
         neo4j)        echo neo4j-cypher ;;
         kuzu)         echo kuzu-cypher ;;
         millenniumdb) echo millenniumdb-gql ;;
@@ -154,10 +160,14 @@ echo "=== Plots ==="
 if [[ $SKIP_CROSS -eq 0 ]]; then
     plot_systems=""
     for s in ${SYSTEMS//,/ }; do
+        # One froGQL bar: the Python one when it ran, the Rust one otherwise.
+        if [[ $s == gqlite && ",$SYSTEMS," == *",frogql-py,"* ]]; then
+            continue
+        fi
         plot_systems+="${plot_systems:+,}$(backend_of "$s")"
     done
-    # froGQL's bar stacks its type-checking time (figure 2's data) under
-    # its evaluation time; the other systems' bars are single blocks.
+    # froGQL's bar shows its type-checking time (figure 2's data) as its
+    # bottom block; the other systems' bars are single blocks.
     "$PY" "$SCRIPT_DIR/plot_results.py" "$OUT/cross_system.csv" --paper \
         --systems "$plot_systems" --typecheck "$OUT/typecheck.csv" \
         --out "$OUT/latency-paper"

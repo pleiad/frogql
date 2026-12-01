@@ -29,9 +29,14 @@ the CSV) on ICs with scalar columns only, and the row count on ICs with
 a list or record column, which engines print differently.
 
 `--typecheck <csv>` (the file `ldbc_bench --typecheck-csv` writes) splits
-froGQL's bar in two: its median type-checking time at the bottom, its
-evaluation time on top. froGQL's runner times evaluation only, so the
-stacked bar is what a user of froGQL waits for with the checker on.
+froGQL's bar in two: its median type-checking time at the bottom, the
+rest on top. Which rest depends on the runner. `ldbc_bench` (backend
+`lazy`) times evaluation only, so the checking block is added under it.
+The Python runner (backend `frogql-python`, the same interface every
+other engine is timed through) times the whole call, checking included,
+so the checking block is carved out of its bar and the bar's top is the
+measured time. Plot one of the two: with both, the Rust one is labelled
+`froGQL (Rust)`.
 
 Requires matplotlib + pandas:
     pip install matplotlib pandas
@@ -59,6 +64,7 @@ HERE = Path(__file__).resolve().parent
 # Friendly display names + a stable colour per system. Backend labels
 # come from the CSV's `backend` column (set by each runner / ldbc_bench).
 SYSTEM_LABEL = {
+    "frogql-python": "froGQL",
     "lazy": "froGQL",
     "lazy-baseline": "froGQL",
     "lazy-no-fold": "froGQL (no-fold)",
@@ -76,6 +82,7 @@ SYSTEM_LABEL = {
 }
 SYSTEM_COLOR = {
     "froGQL": "#2c8a3e",
+    "froGQL (Rust)": "#1f5e2b",
     "froGQL (no-fold)": "#7fc08c",
     "froGQL (no-unroll)": "#a8d4b2",
     "froGQL (no-pin)": "#cfe8d5",
@@ -104,6 +111,11 @@ def latest_csv() -> Path:
 
 FROGQL = "froGQL"
 CHECKER_COLOR = "#b8e0c2"
+# Backends whose time already includes type checking (one Python call
+# compiles and runs); for the others the checking block is added.
+TIMES_INCLUDE_CHECKING = {"frogql-python"}
+# Stem of the Python runner's stderr logs (`frogql-py.ic<n>.stderr.log`).
+FROGQL_PY_STEM = "frogql-py"
 
 
 def load_checker(path: Path) -> dict[str, float]:
@@ -117,17 +129,20 @@ def load_checker(path: Path) -> dict[str, float]:
 
 def _stem_label(stem: str) -> str:
     """Display label for a stderr-log stem (`gqlite-lazy`, `neo4j`, ...)."""
+    if stem == FROGQL_PY_STEM:
+        return SYSTEM_LABEL["frogql-python"]
     if stem.startswith("gqlite"):
-        return FROGQL
+        return SYSTEM_LABEL["lazy"]
     for backend, label in SYSTEM_LABEL.items():
         if backend.split("-")[0] == stem:
             return label
     return stem
 
 
-# A cell (after a row start or the \x1f cell separator) printed by
-# Rust's Debug of a list, record or path value.
-STRUCTURED_RE = re.compile(r"(?:^|[\x1f\n])(?:List|Record|Path)\(")
+# A cell (after a row start or the \x1f cell separator) holding a list,
+# record or path: Rust's Debug (`List(`, ...) from ldbc_bench, Python's
+# repr (`[`, `{`) from the Python runner.
+STRUCTURED_RE = re.compile(r"(?:^|[\x1f\n])(?:List\(|Record\(|Path\(|\[|\{)")
 
 
 def load_answers(results_dir: Path) -> tuple[dict, set[str]]:
@@ -142,7 +157,9 @@ def load_answers(results_dir: Path) -> tuple[dict, set[str]]:
         for key, (_count, h) in rows.items():
             answers.setdefault(key, {})[_stem_label(stem)] = h
     structured: set[str] = set()
-    for f in results_dir.glob("gqlite*.ic*.rows.jsonl"):
+    froGQL_logs = [*results_dir.glob("gqlite*.ic*.rows.jsonl"),
+                   *results_dir.glob(f"{FROGQL_PY_STEM}.ic*.rows.jsonl")]
+    for f in froGQL_logs:
         ic = "IC" + f.name.split(".ic")[1].split(".")[0]
         for line in f.read_text(errors="replace").splitlines():
             try:
@@ -219,7 +236,14 @@ def main() -> int:
     else:
         order = None
     df["ms"] = df["elapsed_ns"] / 1e6
+    backends = set(df["backend"])
+    if "frogql-python" in backends and backends & {"lazy", "lazy-baseline"}:
+        # Two froGQL measurements in one figure: name the Rust one.
+        SYSTEM_LABEL["lazy"] = SYSTEM_LABEL["lazy-baseline"] = "froGQL (Rust)"
+        if order:
+            order = [SYSTEM_LABEL.get(b, b) for b in wanted]
     df["system"] = df["backend"].map(lambda b: SYSTEM_LABEL.get(b, b))
+    checking_included = bool(backends & TIMES_INCLUDE_CHECKING)
 
     # Median latency per (IC, system) across all param rows × iters.
     med = (df.groupby(["query", "system"])["ms"].median()
@@ -258,11 +282,19 @@ def main() -> int:
             # axis the boundary reads off as the checking time and the
             # top as checking + evaluation.
             chk = [checker.get(ic, float("nan")) for ic in ics]
+            if checking_included:
+                # The measured call already holds the checking: carve it
+                # out, so the bar's top stays the measured time.
+                rest = [max(y - c, 0.0) for y, c in zip(ys, chk)]
+                rest_label = f"{FROGQL} (rest of the call)"
+            else:
+                rest = ys
+                rest_label = f"{FROGQL} (evaluation)"
             ax.bar(xs, chk, width=bar_w, label=f"{FROGQL} (type checking)",
                    color=CHECKER_COLOR, hatch="////", **edge)
-            ax.bar(xs, ys, bottom=chk, width=bar_w, label=f"{FROGQL} (evaluation)",
+            ax.bar(xs, rest, bottom=chk, width=bar_w, label=rest_label,
                    color=SYSTEM_COLOR[FROGQL], **edge)
-            ys = [y + c for y, c in zip(ys, chk)]
+            ys = [r + c for r, c in zip(rest, chk)]
         else:
             ax.bar(xs, ys, width=bar_w, label=sysname,
                    color=SYSTEM_COLOR.get(sysname, "#888"), **edge)

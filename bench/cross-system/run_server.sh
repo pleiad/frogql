@@ -28,8 +28,9 @@
 #
 # Flags (server-driver-specific; all others pass through to run_all.sh):
 #   --systems a,b,c     systems to bench
-#                       (default: gqlite,graphqlite,kuzu,grafeo,neo4j,duckdb,
-#                       millenniumdb. neo4j needs docker — the driver
+#                       (default: gqlite,frogql-py,graphqlite,kuzu,grafeo,neo4j,
+#                       duckdb,millenniumdb. frogql-py rebuilds the froGQL
+#                       Python package with maturin first. neo4j needs docker — the driver
 #                       auto-starts its container via neo4j/docker.sh when
 #                       docker is available, else drops neo4j from the run.
 #                       millenniumdb needs an `mdb` binary built from source
@@ -59,7 +60,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-SYSTEMS="gqlite,graphqlite,kuzu,grafeo,neo4j,duckdb,millenniumdb"
+SYSTEMS="gqlite,frogql-py,graphqlite,kuzu,grafeo,neo4j,duckdb,millenniumdb"
 ICS=""                 # empty => let run_all.sh use its all-implemented default
 ITERS=10
 WARMUP=2
@@ -153,6 +154,28 @@ if [[ ",$SYSTEMS," == *",neo4j,"* ]]; then
         echo "WARNING: neo4j requested but docker is unavailable —" >&2
         echo "  dropping neo4j from this run." >&2
         SYSTEMS=$(echo "$SYSTEMS" | tr ',' '\n' | grep -v '^neo4j$' | paste -sd, -)
+    fi
+fi
+
+# --- froGQL Python package (only if frogql-py is requested) ----------
+# The frogql-py runner times froGQL through its Python bindings, the
+# interface the other engines are timed through. It must import THIS
+# checkout's build: a stale or PyPI wheel would time another engine, so
+# the package is rebuilt on every run (a no-op compile when fresh).
+if [[ ",$SYSTEMS," == *",frogql-py,"* ]]; then
+    log "Building the froGQL Python package (maturin develop --release)"
+    if ! python -c "import maturin" 2>/dev/null && ! command -v maturin >/dev/null 2>&1; then
+        if [[ $INSTALL_DEPS -eq 1 ]]; then
+            python -m pip install maturin
+        fi
+    fi
+    if (cd python && python -m maturin develop --release) >/dev/null; then
+        echo "  frogql: $(python -c 'import frogql; print(frogql.__file__)')"
+    else
+        echo "WARNING: frogql-py requested but the Python package did not build —" >&2
+        echo "  pip install maturin (or pass --install-deps)." >&2
+        echo "  dropping frogql-py from this run." >&2
+        SYSTEMS=$(echo "$SYSTEMS" | tr ',' '\n' | grep -v '^frogql-py$' | paste -sd, -)
     fi
 fi
 

@@ -79,6 +79,12 @@ nohup bench/cross-system/run_toplas.sh > /tmp/toplas-bench.out 2>&1 &
 tail -f /tmp/toplas-bench.out
 ```
 
+froGQL runs twice: through its Python package (`frogql-py`, the bar in
+the figure, timed through the same interface as every other engine) and
+through its Rust API (`gqlite`, kept in the CSV for reference). The
+first needs `maturin` in the venv (`pip install maturin`, or pass
+`--install-deps`); `run_server.sh` rebuilds the package on every run.
+
 The results directory it prints holds `latency-paper.pdf`,
 `typecheck.pdf` and `typecheck-table.tex`. `--skip-cross` runs the
 type-checker figure alone (no external engine needed);
@@ -190,8 +196,10 @@ DuckDB (in-situ), the no-* ablation modes).
 
 ## Measurement caveat (quote when quoting numbers)
 
-gqlite is benched through its Rust binary; external systems through
-their Python drivers (~1–2 ms FFI per call); Neo4j additionally pays
-bolt round-trip to a local dockerized server. Each system is measured
-via its primary user-facing interface, not normalized — the
-row-equivalence oracle is the apples-to-apples part.
+External systems are benched through their Python drivers (~1–2 ms
+FFI per call); Neo4j additionally pays a bolt round-trip to a local
+dockerized server. froGQL is benched both through its Rust binary
+(`gqlite`, evaluation only) and through its Python package
+(`frogql-py`, one `execute` call, the same interface as the others);
+compare engines through `frogql-py`. The row-equivalence oracle is the
+apples-to-apples part of the answer check.
