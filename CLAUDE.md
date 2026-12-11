@@ -627,18 +627,37 @@ prefixes are `Rc`-shared (`EdgePathType::p1: Rc<PathType>`).
 `meet`/`refine` over a union flatten it once instead of re-joining
 pairwise.
 
-**The summary must not change a verdict.** `with_full_paths(|| …)` turns
-it off for the current thread; `tests/it/path_summary_test.rs` checks with
-and without it on 512 random schemas and queries (same `ok`, `empty`,
-errors and warnings), and `precision_sweep --verify-upto <level>` does the
-same on the LDBC templates. A new reader of `PathType` that looks inside a
-path (past `first`/`last`) breaks the argument: widen the summary key, or
-read it from the pattern instead.
+**A subsumed alternative is dropped too** (`absorb`, run by
+`union_from_list`). If a satisfiable alternative `A` has the same length
+as `B` and a first and a last node at most as precise (`B ⊑ A` on both,
+`DescriptorType::prec`, the paper's precision relation), `B` goes:
+emptiness is antimonotone in precision (`pathTypePrec_empty` in the Lean
+development), so the union is empty exactly when it would be with `B`,
+and the meet that later extends either is monotone in precision.
+**Keep the less precise one** — keeping `B` would be unsound, since `B`
+can be empty while `A` is not — and `A` must be satisfiable, because its
+interior is not in its summary. Under `★` labels the meet of two node
+types is a third, more precise than both, so without the cut IC14 at 90%
+carried 131 first nodes × 107 last nodes, nearly all such meets, and took
+5 s; with it, 55 ms. `prec` is a *sufficient* check (it may say `false`
+where the relation holds, never `true` where it fails);
+`lattice_proptest::precision` pins reflexivity, that it sees the blurring
+the sweep applies, and the antimonotonicity the cut depends on.
 
-A further cut the summary does not take yet: when alternative `A` is less
-precise than `B` (`B ⊑ A`), `A ∪ B` may keep `A` alone — by the static
-gradual guarantee `empty(A) ⇒ empty(B)`. Keeping `B` instead would be
-unsound, since `B` can be empty while `A` is not.
+Three things keep the rest cheap, each found by profiling the same case:
+`NodePathType` caches its descriptor's hash (hashing a descriptor walks
+every property), descriptors are **interned** (`intern`, a thread-local
+weak table) so equal ones share an `Rc` and compare by pointer, and the
+checker's tables use `fast_hash::WordHasher` instead of SipHash.
+
+**The summary must not change a verdict.** `with_full_paths(|| …)` turns
+both cuts off for the current thread; `tests/it/path_summary_test.rs`
+checks with and without them on 512 random schemas and queries (same
+`ok`, `empty`, errors and warnings), and `precision_sweep --verify-upto
+<level>` does the same on the LDBC templates, instances and mutants. A
+new reader of `PathType` that looks inside a path (past `first`/`last`)
+breaks the argument: widen the summary key, or read it from the pattern
+instead.
 
 #### Precision sweep (`precision_sweep`, `bench/precision/`)
 

@@ -1,5 +1,6 @@
 pub mod checker;
 pub mod descriptor_type;
+mod fast_hash;
 pub mod format;
 pub mod inference;
 pub mod label_type;

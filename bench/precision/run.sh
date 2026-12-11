@@ -18,6 +18,8 @@
 #                                         after one second in total]
 #   JOBS     processes at a time         [physical cores minus one]
 #   MAX_GB   memory limit per process    [8]
+#   VERIFY_UPTO  highest level whose verdicts are recomputed with full
+#            paths and compared                              [20]
 #   PYTHON   interpreter for the plots    [the cross-system venv if it
 #                                         exists, else python3]
 #
@@ -33,6 +35,7 @@ LEVELS=${LEVELS:-"0 10 20 30 40 50 60 70 80 90 100"}
 SAMPLES=${SAMPLES:-10}
 ITERS=${ITERS:-21}
 MAX_GB=${MAX_GB:-8}
+VERIFY_UPTO=${VERIFY_UPTO:-20}
 if [ -z "${PYTHON:-}" ]; then
   if [ -x bench/cross-system/.venv/bin/python ]; then PYTHON=bench/cross-system/.venv/bin/python
   else PYTHON=python3; fi
@@ -85,12 +88,12 @@ run_one() {
   # ulimit -v bounds a regression that blows the path types up again.
   ( ulimit -v $((MAX_GB * 1024 * 1024)) 2>/dev/null || true
     ./target/release/precision_sweep "$DB" --out "$dir" --levels "$level" \
-      --first-sample "$sample" --samples 1 --iters "$ITERS" --verify-upto 20 \
+      --first-sample "$sample" --samples 1 --iters "$ITERS" --verify-upto "$VERIFY_UPTO" \
       > "$dir/log.txt" 2>&1 ) || echo "FAILED level $level sample $sample (see $dir/log.txt)"
   grep -h "^level" "$dir/log.txt" || true
 }
 export -f run_one
-export OUT DB ITERS MAX_GB
+export OUT DB ITERS MAX_GB VERIFY_UPTO
 
 xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _ < "$OUT/configs.txt"
 

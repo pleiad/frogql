@@ -63,6 +63,28 @@ pub enum SimpleType {
 }
 
 impl SimpleType {
+    /// Precision, `self ⊑ other` (the paper's Fig. "Precision for simple
+    /// types"): `other` is `self` with parts replaced by `★`.
+    ///
+    /// A sufficient check: it may answer `false` where the relation holds
+    /// (a union is only matched member by member), never `true` where it
+    /// fails. What it guarantees is the property its one caller relies on,
+    /// that emptiness is antimonotone: `self ⊑ other` and
+    /// `other.is_empty()` imply `self.is_empty()`.
+    pub fn prec(&self, other: &SimpleType) -> bool {
+        match (self, other) {
+            (_, SimpleType::Star) | (SimpleType::Zero, _) => true,
+            (SimpleType::Union(a, b), t) => a.prec(t) && b.prec(t),
+            (t, SimpleType::Union(a, b)) => t.prec(a) || t.prec(b),
+            (SimpleType::List(a), SimpleType::List(b))
+            | (SimpleType::Group(a), SimpleType::Group(b)) => a.prec(b),
+            (SimpleType::Record(a), SimpleType::Record(b)) => {
+                a.len() == b.len() && a.iter().all(|(k, t)| b.get(k).is_some_and(|u| t.prec(u)))
+            }
+            (a, b) => a == b,
+        }
+    }
+
     /// Least upper bound (gradual union).
     pub fn union(a: &SimpleType, b: &SimpleType) -> SimpleType {
         if *a == SimpleType::Zero {

@@ -9,13 +9,12 @@
 //! info with `VariableType` at every edge position) are documented in
 //! `docs/internals/typechecker_migration.md` and accepted for phase 1.
 
-use std::cell::Cell;
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::descriptor_type::DescriptorType;
+use super::fast_hash::{hash_of, FastMap, WordHasher};
 use super::variable_type::{Schema, VariableType};
 
 /// Direction at which an edge is observed in a path. Mirrors fppc's
@@ -32,6 +31,14 @@ pub enum EdgeDir {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodePathType {
+    /// A hash of `desc`, computed once. Declared first so the derived
+    /// equality rejects two different descriptors on it before walking
+    /// them, and read by [`Hash`] in place of the descriptor: hashing a
+    /// descriptor walks its label tree and every property type, and the
+    /// alternatives of a union are keyed by their first and last node,
+    /// so rehashing them per lookup was most of the checker's time
+    /// against an imprecise schema.
+    hash: u64,
     /// The node's descriptor, **shared**: the same node type lands at the
     /// end of many alternatives, and `extend` puts it under every one. A
     /// descriptor is a label tree plus a record of property types, so a
@@ -46,8 +53,10 @@ pub struct NodePathType {
 impl NodePathType {
     pub fn new(desc: DescriptorType) -> Self {
         let empty = desc.is_empty();
+        let hash = hash_of(&desc);
         NodePathType {
-            desc: Rc::new(desc),
+            hash,
+            desc: intern(hash, desc),
             empty,
         }
     }
@@ -55,6 +64,63 @@ impl NodePathType {
     /// Whether the descriptor describes no node.
     pub fn is_empty(&self) -> bool {
         self.empty
+    }
+}
+
+thread_local! {
+    /// Descriptors live in some node path type, by hash. Held weakly, so
+    /// the table keeps no descriptor alive.
+    static INTERNED: RefCell<Interned> = RefCell::new(Interned::default());
+}
+
+#[derive(Default)]
+struct Interned {
+    by_hash: FastMap<u64, Vec<Weak<DescriptorType>>>,
+    inserts: usize,
+}
+
+/// The shared copy of `desc`: an equal descriptor already held by a live
+/// node path type, or a new one.
+///
+/// The meet refines each alternative's last node against the schema, so
+/// under `★` labels the same node type is rebuilt once per alternative,
+/// each a separate allocation. Deduplicating alternatives then compared
+/// those copies field by field — label tree, every property name, every
+/// property type — on every lookup, and that was most of the checker's
+/// time against an imprecise schema. Interned, equal descriptors share
+/// one `Rc`, so the comparison stops at the pointer (`Rc`'s equality
+/// tests it first), and the walk is paid once per node type built.
+fn intern(hash: u64, desc: DescriptorType) -> Rc<DescriptorType> {
+    INTERNED.with(|t| {
+        let mut t = t.borrow_mut();
+        t.inserts += 1;
+        if t.inserts % 4096 == 0 {
+            // Drop the entries of descriptors no node holds any more.
+            t.by_hash.retain(|_, b| {
+                b.retain(|w| w.strong_count() > 0);
+                !b.is_empty()
+            });
+        }
+        let bucket = t.by_hash.entry(hash).or_default();
+        bucket.retain(|w| w.strong_count() > 0);
+        if let Some(rc) = bucket
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|rc| **rc == desc)
+        {
+            return rc;
+        }
+        let rc = Rc::new(desc);
+        bucket.push(Rc::downgrade(&rc));
+        rc
+    })
+}
+
+/// The cached hash of the descriptor, consistent with the derived
+/// equality: equal descriptors hash alike.
+impl Hash for NodePathType {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
     }
 }
 
@@ -302,10 +368,10 @@ impl PathType {
     /// union under it; `None` otherwise.
     fn chain_key(&self) -> Option<Summary<'_>> {
         match self {
-            PathType::Node(n) => Some((&*n.desc, &*n.desc, 0)),
+            PathType::Node(n) => Some((n, n, 0)),
             PathType::Edge(e) => {
                 let (first, _, len) = e.p1.chain_key()?;
-                Some((first, &*e.n2.desc, len + 1))
+                Some((first, &e.n2, len + 1))
             }
             _ => None,
         }
@@ -347,9 +413,17 @@ impl PathType {
                 })
                 .collect()
         };
-        flat.into_iter()
+        let distinct: Vec<PathType> = flat
+            .into_iter()
             .zip(keep)
             .filter_map(|(p, k)| k.then_some(p))
+            .collect();
+        let kept = if summarizing() {
+            absorb(distinct)
+        } else {
+            distinct
+        };
+        kept.into_iter()
             .reduce(|acc, p| PathType::Union(Box::new(acc), Box::new(p)))
             .unwrap_or(PathType::Zero)
     }
@@ -432,16 +506,16 @@ impl PathType {
             (PathType::Union(..), PathType::Node(n2)) => {
                 let mut left = Vec::new();
                 p1.leaves(&mut left);
-                let mut refined: HashMap<&DescriptorType, Vec<NodePathType>> = HashMap::new();
+                let mut refined: FastMap<&NodePathType, Vec<NodePathType>> = FastMap::default();
                 let mut out = Vec::new();
                 for a in left {
                     let last = match a {
-                        PathType::Node(n) => &*n.desc,
-                        PathType::Edge(e) => &*e.n2.desc,
+                        PathType::Node(n) => n,
+                        PathType::Edge(e) => &e.n2,
                         _ => unreachable!("leaves are chains"),
                     };
                     let nodes = refined.entry(last).or_insert_with(|| {
-                        let met = VariableType::Node(DescriptorType::meet(last, &n2.desc));
+                        let met = VariableType::Node(DescriptorType::meet(&last.desc, &n2.desc));
                         VariableType::refine_to_nodes(schema, &met)
                             .into_iter()
                             .filter_map(node_descriptor)
@@ -468,7 +542,7 @@ impl PathType {
 }
 
 /// `(fst, lst, len)` of a chain: all the checker reads of it.
-type Summary<'a> = (&'a DescriptorType, &'a DescriptorType, usize);
+type Summary<'a> = (&'a NodePathType, &'a NodePathType, usize);
 
 thread_local! {
     static SUMMARIZE: Cell<bool> = const { Cell::new(true) };
@@ -505,20 +579,20 @@ fn landing_nodes<'a>(t: &'a VariableType, out: &mut Vec<&'a DescriptorType>) {
     }
 }
 
-/// Descriptor equality, by address first: alternatives that share a
-/// prefix share its first node.
-fn same_desc(a: &DescriptorType, b: &DescriptorType) -> bool {
-    std::ptr::eq(a, b) || a == b
+/// Node equality, by address first: alternatives that share a prefix
+/// share its first node.
+fn same_node(a: &NodePathType, b: &NodePathType) -> bool {
+    Rc::ptr_eq(&a.desc, &b.desc) || a == b
 }
 
 /// A summary with its hash, so equal summaries are found by lookup.
 type Keyed<'a> = (Summary<'a>, u64);
 
 fn keyed(s: Summary<'_>) -> Keyed<'_> {
-    let mut h = DefaultHasher::new();
+    let mut h = WordHasher::default();
     s.0.hash(&mut h);
     s.1.hash(&mut h);
-    s.2.hash(&mut h);
+    h.write_usize(s.2);
     let digest = h.finish();
     (s, digest)
 }
@@ -534,7 +608,7 @@ fn keyed(s: Summary<'_>) -> Keyed<'_> {
 /// structurally, among themselves.
 struct Alternatives<'a> {
     items: Vec<(&'a PathType, Option<Keyed<'a>>)>,
-    by_summary: HashMap<u64, Vec<usize>>,
+    by_summary: FastMap<u64, Vec<usize>>,
     unsummarized: Vec<usize>,
     summarize: bool,
 }
@@ -543,7 +617,7 @@ impl<'a> Alternatives<'a> {
     fn new() -> Self {
         Alternatives {
             items: Vec::new(),
-            by_summary: HashMap::new(),
+            by_summary: FastMap::default(),
             unsummarized: Vec::new(),
             summarize: summarizing(),
         }
@@ -556,8 +630,8 @@ impl<'a> Alternatives<'a> {
                     let (q, kq) = &self.items[i];
                     let (b, _) = kq.as_ref().expect("bucketed items are summarised");
                     a.2 == b.2
-                        && same_desc(a.1, b.1)
-                        && same_desc(a.0, b.0)
+                        && same_node(a.1, b.1)
+                        && same_node(a.0, b.0)
                         && q.is_unsatisfiable() == p.is_unsatisfiable()
                 })
             }),
@@ -589,6 +663,92 @@ impl<'a> Alternatives<'a> {
             }
         }
     }
+}
+
+/// Drop every alternative that a satisfiable alternative kept beside it
+/// subsumes: same length, and a first and a last node type each at least
+/// as precise as the kept one's (`⊑`, [`DescriptorType::prec`]).
+///
+/// The checker reads a chain only through its summary and whether it is
+/// satisfiable, so an alternative `B` subsumed by a satisfiable `A` adds
+/// nothing a verdict can see. A union is empty when every alternative
+/// is, and emptiness is antimonotone in precision (`pathTypePrec_empty`
+/// in the Lean development), so `empty(A)` implies `empty(B)`: the union
+/// with `B` is empty exactly when the union without it is. The meet that
+/// later extends either one is monotone in precision (the static gradual
+/// guarantee), so the same holds of everything derived from them. `A`
+/// must be satisfiable because its interior is not part of its summary.
+///
+/// Under `★` labels this is what keeps a path type small. A step lands on
+/// every node type whose descriptor admits it, and the meet of two such
+/// types is again a type, more precise than both: without the cut, one
+/// pattern of IC14 carried 131 distinct first nodes by 107 distinct last
+/// ones, nearly all of them such meets.
+///
+/// Greedy and order-preserving: a new alternative is dropped if a kept
+/// one subsumes it, and otherwise evicts the kept ones it subsumes.
+/// Every dropped alternative stays below a kept one, by transitivity.
+fn absorb(alts: Vec<PathType>) -> Vec<PathType> {
+    let mut prec_memo: FastMap<(*const DescriptorType, *const DescriptorType), bool> =
+        FastMap::default();
+    let mut prec = |a: &NodePathType, b: &NodePathType| -> bool {
+        if Rc::ptr_eq(&a.desc, &b.desc) {
+            return true;
+        }
+        *prec_memo
+            .entry((Rc::as_ptr(&a.desc), Rc::as_ptr(&b.desc)))
+            .or_insert_with(|| a.desc.prec(&b.desc))
+    };
+    // Per alternative: its summary, if it has one, and whether it can
+    // subsume (is satisfiable).
+    let info: Vec<(Option<Summary<'_>>, bool)> = alts
+        .iter()
+        .map(|p| (p.chain_key(), !p.is_unsatisfiable()))
+        .collect();
+    let last = |j: usize| info[j].0.expect("kept alternatives are summarised").1;
+    let mut alive = vec![true; alts.len()];
+    // The kept summarised alternatives, by length, grouped by first node:
+    // a new alternative is compared only with the groups whose first node
+    // is comparable to its own, and there are few distinct first nodes.
+    let mut kept: FastMap<usize, Vec<(&NodePathType, Vec<usize>)>> = FastMap::default();
+    for (i, (key, sat)) in info.iter().enumerate() {
+        let Some((f, l, n)) = *key else { continue };
+        let groups = kept.entry(n).or_default();
+        let subsumed = groups
+            .iter()
+            .any(|(fj, ids)| prec(f, fj) && ids.iter().any(|&j| info[j].1 && prec(l, last(j))));
+        if subsumed {
+            alive[i] = false;
+            continue;
+        }
+        if *sat {
+            for (fj, ids) in groups.iter_mut() {
+                if prec(fj, f) {
+                    ids.retain(|&j| {
+                        let gone = prec(last(j), l);
+                        if gone {
+                            alive[j] = false;
+                        }
+                        !gone
+                    });
+                }
+            }
+            groups.retain(|(_, ids)| !ids.is_empty());
+        }
+        match groups
+            .iter_mut()
+            .find(|(fj, _)| Rc::ptr_eq(&fj.desc, &f.desc))
+        {
+            Some((_, ids)) => ids.push(i),
+            None => groups.push((f, vec![i])),
+        }
+    }
+    drop(kept);
+    drop(info);
+    alts.into_iter()
+        .zip(alive)
+        .filter_map(|(p, a)| a.then_some(p))
+        .collect()
 }
 
 /// `⌊·⌋nf` — send a path type that describes nothing to `⊥`.

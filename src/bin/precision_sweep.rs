@@ -47,9 +47,9 @@
 //!   caught (rejected, proven empty, or warned about).
 //!
 //! **Path summaries are checked against full paths** at every level up
-//! to `--verify-upto`: each instance's verdict, warning count and first
-//! message are recomputed under `with_full_paths` and any disagreement is
-//! printed. Above that level full paths grow exponentially, which is why
+//! to `--verify-upto`: each instance's and each mutant's verdict, warning
+//! count and first message are recomputed under `with_full_paths` and any
+//! disagreement is printed. Above that level full paths grow exponentially, which is why
 //! the checker summarises them.
 //!
 //! The runtime is not involved: froGQL never reads the schema while it
@@ -626,8 +626,21 @@ fn main() {
                 .unwrap();
             }
             let mut caught = 0;
+            let mut mutant_disagree = 0usize;
             for (m, q) in &mutants {
                 let v = check(&schema, q);
+                if level <= verify_upto {
+                    let full = with_full_paths(|| check(&schema, q));
+                    if (full.label, full.warnings, &full.first_message)
+                        != (v.label, v.warnings, &v.first_message)
+                    {
+                        mutant_disagree += 1;
+                        eprintln!(
+                            "  DISAGREE mutant IC{} {}: summary {} / full paths {}",
+                            m.ic, m.class, v.label, full.label
+                        );
+                    }
+                }
                 let ns = time_check(&schema, q, iters.min(5));
                 let hit = v.label != "ok" || v.warnings > 0;
                 caught += hit as usize;
@@ -640,9 +653,11 @@ fn main() {
             }
             let verified = if level <= verify_upto {
                 format!(
-                    ", summary = full paths on {}/{}",
+                    ", summary = full paths on {}/{} (mutants {}/{})",
                     instances.len() - disagree,
-                    instances.len()
+                    instances.len(),
+                    mutants.len() - mutant_disagree,
+                    mutants.len()
                 )
             } else {
                 String::new()

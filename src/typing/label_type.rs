@@ -22,6 +22,21 @@ pub enum LabelType {
 }
 
 impl LabelType {
+    /// Precision, `self ⊑ other` (the paper's Fig. "Precision for
+    /// labels"): every label is at least as precise as `★`, and the
+    /// connectives are compared part by part. A sufficient check: it may
+    /// answer `false` where the relation holds (a conjunction is matched
+    /// position by position), never `true` where it fails.
+    pub fn prec(&self, other: &LabelType) -> bool {
+        match (self, other) {
+            (_, LabelType::Star) => true,
+            (LabelType::And(a, b), LabelType::And(c, d)) => a.prec(c) && b.prec(d),
+            (LabelType::Or(a, b), l) => a.prec(l) && b.prec(l),
+            (l, LabelType::Or(a, b)) => l.prec(a) || l.prec(b),
+            (a, b) => a == b,
+        }
+    }
+
     /// Construct a conjunction from a list of label strings.
     /// `["A", "B", "C"]` → `A & B & C`
     pub fn from_list(labels: &[String]) -> LabelType {

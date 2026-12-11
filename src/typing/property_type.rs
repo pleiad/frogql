@@ -17,6 +17,29 @@ pub enum PropertyType {
 }
 
 impl PropertyType {
+    /// Precision, `self ⊑ other` (the paper's Fig. "Precision for
+    /// records"): a closed record is as precise as one with the same keys,
+    /// and more precise than an open record over a subset of its keys; an
+    /// open record is more precise than an open record over a subset of
+    /// its keys. Fields compare by [`SimpleType::prec`]. Emptiness is
+    /// antimonotone under it: a field of `other` that is empty names a
+    /// field of `self` that is empty.
+    pub fn prec(&self, other: &PropertyType) -> bool {
+        let fields_prec = |a: &BTreeMap<String, SimpleType>, b: &BTreeMap<String, SimpleType>| {
+            b.iter().all(|(k, u)| a.get(k).is_some_and(|t| t.prec(u)))
+        };
+        match (self, other) {
+            (PropertyType::Zero, _) => true,
+            (PropertyType::Closed(a), PropertyType::Closed(b)) => {
+                a.len() == b.len() && fields_prec(a, b)
+            }
+            (PropertyType::Closed(a) | PropertyType::Open(a), PropertyType::Open(b)) => {
+                fields_prec(a, b)
+            }
+            _ => false,
+        }
+    }
+
     pub fn open_empty() -> Self {
         PropertyType::Open(BTreeMap::new())
     }

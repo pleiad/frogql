@@ -14,6 +14,11 @@ pub struct DescriptorType {
 }
 
 impl DescriptorType {
+    /// Precision, `self ⊑ other`: the label and the record each.
+    pub fn prec(&self, other: &DescriptorType) -> bool {
+        self.label.prec(&other.label) && self.props.prec(&other.props)
+    }
+
     pub fn new(label: LabelType, props: PropertyType) -> Self {
         Self { label, props }
     }

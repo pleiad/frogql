@@ -4,10 +4,11 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use super::descriptor_type::DescriptorType;
+use super::fast_hash::{hash_of, FastMap};
 use super::simple_type::SimpleType;
 
 /// Types for pattern variables (nodes, edges, unions, lists, bottom).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VariableType {
     Node(DescriptorType),
     EdgeDirectional {
@@ -317,12 +318,20 @@ impl VariableType {
                 other => out.push(other),
             }
         }
+        // Members are bucketed by hash, so a new one is compared only with
+        // the members it could equal. A linear `contains` compared it with
+        // every member, and under `★` labels every member carries the same
+        // label, so each comparison walked the whole record before it could
+        // tell two node types apart.
         let mut members: Vec<VariableType> = Vec::new();
+        let mut by_hash: FastMap<u64, Vec<usize>> = FastMap::default();
         for t in types {
             let mut flat = Vec::new();
             flatten(t, &mut flat);
             for m in flat {
-                if !members.contains(&m) {
+                let bucket = by_hash.entry(hash_of(&m)).or_default();
+                if !bucket.iter().any(|&i| members[i] == m) {
+                    bucket.push(members.len());
                     members.push(m);
                 }
             }

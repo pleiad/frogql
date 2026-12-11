@@ -1720,3 +1720,128 @@ mod path_type {
         );
     }
 }
+
+// =======================================================================
+// Precision `⊑` (the paper's Fig. "Precision for simple types, labels,
+// records, and descriptors"), as `prec`
+// =======================================================================
+//
+// The path-type summary drops an alternative a less precise satisfiable
+// one subsumes, and that is sound only because emptiness is antimonotone
+// in precision (`pathTypePrec_empty` in the Lean development): if the
+// less precise type is empty, the more precise one is. `prec` is a
+// sufficient check, so these pin what it must never get wrong — it may
+// answer `false` where the relation holds, never `true` where it fails.
+mod precision {
+    use super::*;
+
+    /// `t` with the subterms the bits of `seed` pick replaced by `★`:
+    /// always as precise or less than `t`, by construction.
+    fn blur_simple(t: &SimpleType, seed: &mut u64) -> SimpleType {
+        *seed = seed.rotate_left(1);
+        if *seed & 1 == 1 {
+            return SimpleType::Star;
+        }
+        match t {
+            SimpleType::Union(a, b) => SimpleType::Union(
+                Box::new(blur_simple(a, seed)),
+                Box::new(blur_simple(b, seed)),
+            ),
+            SimpleType::List(a) => SimpleType::List(Box::new(blur_simple(a, seed))),
+            SimpleType::Group(a) => SimpleType::Group(Box::new(blur_simple(a, seed))),
+            SimpleType::Record(m) => SimpleType::Record(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), blur_simple(v, seed)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `d` blurred the three ways the precision sweep blurs a schema: the
+    /// label to `★`, field types to `★`, a closed record opened, and, for
+    /// an open record, keys dropped.
+    fn blur_descriptor(d: &DescriptorType, seed: &mut u64) -> DescriptorType {
+        *seed = seed.rotate_left(3);
+        let label = if *seed & 1 == 1 {
+            LabelType::Star
+        } else {
+            d.label.clone()
+        };
+        let blur_fields = |m: &BTreeMap<String, SimpleType>, seed: &mut u64, drop: bool| {
+            m.iter()
+                .filter_map(|(k, v)| {
+                    *seed = seed.rotate_left(1);
+                    (!(drop && *seed & 2 == 2)).then(|| (k.clone(), blur_simple(v, seed)))
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let props = match &d.props {
+            PropertyType::Zero => PropertyType::Zero,
+            PropertyType::Closed(m) if *seed & 4 == 4 => {
+                PropertyType::Open(blur_fields(m, seed, true))
+            }
+            PropertyType::Closed(m) => PropertyType::Closed(blur_fields(m, seed, false)),
+            PropertyType::Open(m) => PropertyType::Open(blur_fields(m, seed, true)),
+        };
+        DescriptorType::new(label, props)
+    }
+
+    proptest! {
+        #![proptest_config(cfg())]
+
+        #[test]
+        fn simple_prec_reflexive(t in arb_simple_type()) {
+            prop_assert!(t.prec(&t), "{t} ⊑ {t} should hold");
+        }
+
+        #[test]
+        fn label_prec_reflexive(t in arb_label_type()) {
+            prop_assert!(t.prec(&t), "{t} ⊑ {t} should hold");
+        }
+
+        #[test]
+        fn descriptor_prec_reflexive(t in arb_descriptor_type()) {
+            prop_assert!(t.prec(&t), "{t} ⊑ {t} should hold");
+        }
+
+        /// Blurring is recognised, so the cut actually fires on the shapes
+        /// an imprecise schema produces.
+        #[test]
+        fn simple_prec_sees_blurring(t in arb_simple_type(), mut seed in any::<u64>()) {
+            let b = blur_simple(&t, &mut seed);
+            prop_assert!(t.prec(&b), "{t} ⊑ {b} should hold");
+        }
+
+        #[test]
+        fn descriptor_prec_sees_blurring(t in arb_descriptor_type(), mut seed in any::<u64>()) {
+            let b = blur_descriptor(&t, &mut seed);
+            prop_assert!(t.prec(&b), "{t} ⊑ {b} should hold");
+        }
+
+        /// Emptiness is antimonotone in precision, on related pairs ...
+        #[test]
+        fn descriptor_prec_reflects_emptiness_of_blurring(
+            t in arb_descriptor_type(), mut seed in any::<u64>(),
+        ) {
+            let b = blur_descriptor(&t, &mut seed);
+            prop_assert!(!b.is_empty() || t.is_empty(),
+                "{t} ⊑ {b} and {b} is empty, but {t} is not");
+        }
+
+        /// ... and on arbitrary pairs `prec` happens to relate.
+        #[test]
+        fn simple_prec_reflects_emptiness(a in arb_simple_type(), b in arb_simple_type()) {
+            prop_assert!(!a.prec(&b) || !b.is_empty() || a.is_empty(),
+                "{a} ⊑ {b} and {b} is empty, but {a} is not");
+        }
+
+        #[test]
+        fn descriptor_prec_reflects_emptiness(
+            a in arb_descriptor_type(), b in arb_descriptor_type(),
+        ) {
+            prop_assert!(!a.prec(&b) || !b.is_empty() || a.is_empty(),
+                "{a} ⊑ {b} and {b} is empty, but {a} is not");
+        }
+    }
+}
