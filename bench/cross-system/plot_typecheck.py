@@ -2,10 +2,10 @@
 """Plot type-checker cost against execution time, per LDBC IC.
 
 Reads the CSV `ldbc_bench --typecheck-csv` writes (schema
-`query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns`).
-Per parameter row, the checker's cost is `checked_ns - unchecked_ns`:
-both compiles parse, elaborate and optimise, so the difference is the
-type checker alone. Per IC the figure shows the median over rows of that
+`query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns;check_ns`).
+Per parameter row, the checker's cost is `check_ns`, the checker timed
+alone; a CSV from before that column falls back to
+`checked_ns - unchecked_ns`. Per IC the figure shows the median over rows of that
 cost next to the median execution time, on a log axis.
 
 ICs whose query uses a construct of the query layer (OPTIONAL MATCH,
@@ -39,6 +39,15 @@ except ImportError as e:
     sys.stderr.write(f"missing dep ({e}). Install:\n  pip install matplotlib pandas\n")
     sys.exit(1)
 
+
+def checker_ns(df):
+    """The checker's time per row: `check_ns`, which times the checker
+    alone, when the CSV has it; otherwise (a CSV from before that column)
+    the checked compile minus the unchecked one."""
+    if "check_ns" in df.columns:
+        return df["check_ns"]
+    return (df["checked_ns"] - df["unchecked_ns"]).clip(lower=0)
+
 HERE = Path(__file__).resolve().parent
 QUERIES = HERE.parent / "ldbc-queries"
 EXTENSION_RE = re.compile(r"OPTIONAL\s+MATCH|EXISTS\s*\{|RECORD\s*\{", re.IGNORECASE)
@@ -67,7 +76,7 @@ def main() -> int:
     if not rejected.empty:
         sys.stderr.write("warning: rows the checker did not pass as ok:\n"
                          + rejected[["query", "row", "verdict"]].to_string() + "\n")
-    df["checker_ms"] = (df["checked_ns"] - df["unchecked_ns"]).clip(lower=0) / 1e6
+    df["checker_ms"] = checker_ns(df) / 1e6
     df["exec_ms"] = df["exec_ns"] / 1e6
     df["overhead_pct"] = 100 * df["checker_ms"] / df["exec_ms"]
     per_ic = (df.groupby("query")[["checker_ms", "exec_ms", "overhead_pct"]].median())

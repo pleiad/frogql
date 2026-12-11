@@ -25,11 +25,15 @@
 //!                         [--typecheck-csv <out.csv>] [--typecheck-iters N]
 //!
 //! `--typecheck-csv` (lazy backend only) also measures, per param row,
-//! the compile pipeline with and without the type checker against the
-//! database's active graph type, beside the execution median the bench
-//! measures anyway. Both compiles parse, elaborate and optimise, so
-//! their difference is the checker. Columns:
-//! `query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns`,
+//! the type checker against the database's active graph type, beside
+//! the execution median the bench measures anyway. `check_ns` times the
+//! checker alone: the query is parsed and elaborated once, and each
+//! timed run builds a `Typechecker` and calls `check_query`, exactly as
+//! the compile pipeline does. `unchecked_ns` / `checked_ns` time the
+//! whole compile without and with the checker, kept for reference; their
+//! difference estimates the same cost, with the noise of two medians.
+//! Columns:
+//! `query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns;check_ns`,
 //! where `verdict` is `ok`, `empty` (the checker proved the query
 //! returns no row) or `rejected` (the checker refused it).
 //!
@@ -54,13 +58,16 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 
+use frogql::elaborate::elaborate_query;
 use frogql::model::csv_loader;
 use frogql::model::graph_access::GraphAccess;
 use frogql::model::value::Value;
+use frogql::parser::parse_query;
 use frogql::runtime::engine::Runtime;
 use frogql::runtime::result::QueryResult;
 use frogql::store::disk::DiskGraphStore;
 use frogql::store::lazy::LazyGraphStore;
+use frogql::typing::checker::Typechecker;
 use frogql::typing::variable_type::Schema;
 use frogql::{compile_query_unchecked, compile_query_with_diagnostics_with};
 
@@ -779,7 +786,7 @@ fn main() {
                 });
                 writeln!(
                     out,
-                    "query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns"
+                    "query;row;params;unchecked_ns;checked_ns;verdict;warnings;exec_ns;check_ns"
                 )
                 .expect("write typecheck CSV header");
                 TypecheckProbe {
@@ -840,12 +847,18 @@ struct TypecheckProbe {
 }
 
 impl TypecheckProbe {
-    /// Compile `text` `iters` times with and without the checker,
-    /// interleaved so a drift in the machine hits both sides alike, and
-    /// write one CSV row beside the row's execution median.
+    /// Time the checker alone on `text`, and the whole compile with and
+    /// without it, `iters` times each, interleaved so a drift in the
+    /// machine hits every side alike; write one CSV row beside the row's
+    /// execution median.
     fn measure(&mut self, ic: u32, row_idx: usize, params: &str, text: &str, exec_ns: u128) {
+        // Parsed and elaborated once: the checker's input, as in
+        // `compile_parsed`. A query that does not parse has no checker
+        // time; the verdict below reports why.
+        let elaborated = parse_query(text).ok().map(elaborate_query);
         let mut unchecked = Vec::with_capacity(self.iters);
         let mut checked = Vec::with_capacity(self.iters);
+        let mut check = Vec::with_capacity(self.iters);
         for _ in 0..self.iters {
             let t = Instant::now();
             let r = compile_query_unchecked(text);
@@ -855,9 +868,17 @@ impl TypecheckProbe {
             let r = compile_query_with_diagnostics_with(&self.schema, text);
             checked.push(t.elapsed().as_nanos());
             drop(std::hint::black_box(r));
+            if let Some(q) = &elaborated {
+                let t = Instant::now();
+                let mut tc = Typechecker::new(self.schema.clone());
+                let r = tc.check_query(std::hint::black_box(q));
+                check.push(t.elapsed().as_nanos());
+                drop(std::hint::black_box((r, tc)));
+            }
         }
         unchecked.sort_unstable();
         checked.sort_unstable();
+        check.sort_unstable();
         let (verdict, warnings) = match compile_query_with_diagnostics_with(&self.schema, text) {
             Ok(r) if r.guaranteed_empty => ("empty".to_string(), r.warnings.len()),
             Ok(r) => ("ok".to_string(), r.warnings.len()),
@@ -869,15 +890,20 @@ impl TypecheckProbe {
             }
         };
         let (u, c) = (median_of(&unchecked), median_of(&checked));
+        let k = if check.is_empty() {
+            0
+        } else {
+            median_of(&check)
+        };
         eprintln!(
             "  TC   row={row_idx} unchecked={:.1}us checked={:.1}us checker={:.1}us verdict={verdict}",
             u as f64 / 1e3,
             c as f64 / 1e3,
-            c.saturating_sub(u) as f64 / 1e3,
+            k as f64 / 1e3,
         );
         writeln!(
             self.out,
-            "IC{ic};{row_idx};{params};{u};{c};{verdict};{warnings};{exec_ns}"
+            "IC{ic};{row_idx};{params};{u};{c};{verdict};{warnings};{exec_ns};{k}"
         )
         .expect("write typecheck CSV row");
     }

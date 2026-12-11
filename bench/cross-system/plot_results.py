@@ -59,6 +59,15 @@ except ImportError as e:
     sys.stderr.write(f"missing dep ({e}). Install:\n  pip install matplotlib pandas\n")
     sys.exit(1)
 
+
+def checker_ns(df):
+    """The checker's time per row: `check_ns`, which times the checker
+    alone, when the CSV has it; otherwise (a CSV from before that column)
+    the checked compile minus the unchecked one."""
+    if "check_ns" in df.columns:
+        return df["check_ns"]
+    return (df["checked_ns"] - df["unchecked_ns"]).clip(lower=0)
+
 HERE = Path(__file__).resolve().parent
 
 # Friendly display names + a stable colour per system. Backend labels
@@ -120,10 +129,9 @@ FROGQL_PY_STEM = "frogql-py"
 
 def load_checker(path: Path) -> dict[str, float]:
     """Median type-checking time (ms) per IC: per parameter row, the
-    checked compile minus the unchecked one (both parse, elaborate and
-    optimise), then the median over rows."""
+    checker's time (`checker_ns`), then the median over rows."""
     tc = pd.read_csv(path, sep=";")
-    tc["checker_ms"] = (tc["checked_ns"] - tc["unchecked_ns"]).clip(lower=0) / 1e6
+    tc["checker_ms"] = checker_ns(tc) / 1e6
     return tc.groupby("query")["checker_ms"].median().to_dict()
 
 
