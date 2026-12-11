@@ -1886,15 +1886,14 @@ impl<'g, G: GraphAccess + 'g> Runtime<'g, G> {
                 continue;
             }
 
-            let inner = pattern_extract::try_ltj_with_pins(
-                self.graph,
-                pattern,
-                &index,
-                0,
-                &pin_pairs,
-                &self.cfg(),
-                &self.budget,
-            )?;
+            // Through `pinned_run_multi`, not `try_ltj_with_pins`: the
+            // decomposition drops the predicate of a `Filter`, and the
+            // clause's WHERE sits at the top of `pattern` whenever the
+            // optimizer could not push it into a descriptor. Called
+            // directly, the WHERE was ignored and the body matched rows it
+            // excludes: `OPTIONAL MATCH (p)~[:knows]~(f) WHERE
+            // f.firstName = 'zzz' OR false` counted every friend.
+            let inner = self.pinned_run_multi(pattern, &index, &pin_pairs, 0)?;
             decomposable_checked = true;
 
             if inner.rows.is_empty() {

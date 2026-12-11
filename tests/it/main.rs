@@ -155,3 +155,4 @@ fn every_test_file_is_a_module_of_this_crate() {
         );
     }
 }
+mod where_types_test;
