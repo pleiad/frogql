@@ -253,7 +253,7 @@ mod canon {
             }
             PathType::Node(n) => PathType::Node(NodePathType::new(descriptor(&n.desc))),
             PathType::Edge(e) => PathType::Edge(EdgePathType {
-                p1: Box::new(path(&e.p1)),
+                p1: std::rc::Rc::new(path(&e.p1)),
                 n2: NodePathType::new(descriptor(&e.n2.desc)),
             }),
             PathType::Zero => PathType::Zero,
@@ -405,7 +405,7 @@ fn arb_path_type() -> impl Strategy<Value = PathType> {
         prop_oneof![
             (inner.clone(), arb_descriptor_type()).prop_map(|(p1, n2)| {
                 PathType::Edge(EdgePathType {
-                    p1: Box::new(p1),
+                    p1: std::rc::Rc::new(p1),
                     n2: NodePathType::new(n2),
                 })
             }),
@@ -1563,7 +1563,7 @@ mod path_type {
 
     fn star_edge() -> PathType {
         PathType::Edge(EdgePathType {
-            p1: Box::new(star_node()),
+            p1: std::rc::Rc::new(star_node()),
             n2: NodePathType::new(DescriptorType::star()),
         })
     }
@@ -1669,10 +1669,10 @@ mod path_type {
         match p {
             PathType::Edge(e) => {
                 assert!(
-                    matches!(*e.p1, PathType::Node(ref n) if n.desc == l),
+                    matches!(*e.p1, PathType::Node(ref n) if *n.desc == l),
                     "forward p1 should be left descriptor"
                 );
-                assert_eq!(e.n2.desc, r, "forward n2 should be right descriptor");
+                assert_eq!(*e.n2.desc, r, "forward n2 should be right descriptor");
             }
             _ => panic!("forward direction should yield Edge, got {p:?}"),
         }
@@ -1692,10 +1692,10 @@ mod path_type {
         match p {
             PathType::Edge(e) => {
                 assert!(
-                    matches!(*e.p1, PathType::Node(ref n) if n.desc == r),
+                    matches!(*e.p1, PathType::Node(ref n) if *n.desc == r),
                     "backward p1 should be right descriptor"
                 );
-                assert_eq!(e.n2.desc, l, "backward n2 should be left descriptor");
+                assert_eq!(*e.n2.desc, l, "backward n2 should be left descriptor");
             }
             _ => panic!("backward direction should yield Edge, got {p:?}"),
         }

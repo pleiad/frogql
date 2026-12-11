@@ -493,7 +493,7 @@ fn path_meet_normalises_an_empty_result_to_bottom() {
     let edge_then_node = PathType::meet(
         &Schema::star(),
         &PathType::Edge(frogql::typing::path_type::EdgePathType {
-            p1: Box::new(PathType::node(DescriptorType::star())),
+            p1: std::rc::Rc::new(PathType::node(DescriptorType::star())),
             n2: frogql::typing::path_type::NodePathType::new(dead.clone()),
         }),
         &PathType::node(dead.clone()),
@@ -507,7 +507,7 @@ fn path_meet_normalises_an_empty_result_to_bottom() {
         &Schema::star(),
         &PathType::node(dead),
         &PathType::Edge(frogql::typing::path_type::EdgePathType {
-            p1: Box::new(PathType::node(DescriptorType::star())),
+            p1: std::rc::Rc::new(PathType::node(DescriptorType::star())),
             n2: frogql::typing::path_type::NodePathType::new(DescriptorType::star()),
         }),
     );
@@ -524,7 +524,7 @@ fn path_meet_keeps_a_satisfiable_result() {
     use frogql::typing::path_type::PathType;
     let schema = Schema::star();
     let p1 = PathType::Edge(frogql::typing::path_type::EdgePathType {
-        p1: Box::new(PathType::node(DescriptorType::star())),
+        p1: std::rc::Rc::new(PathType::node(DescriptorType::star())),
         n2: frogql::typing::path_type::NodePathType::new(DescriptorType::star()),
     });
     let p2 = PathType::node(DescriptorType::star());

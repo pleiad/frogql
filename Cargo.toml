@@ -207,6 +207,12 @@ required-features = ["sparql"]
 test = false
 
 [[bin]]
+name = "precision_sweep"
+path = "src/bin/precision_sweep.rs"
+required-features = ["bench"]
+test = false
+
+[[bin]]
 name = "typecheck_scaling"
 path = "src/bin/typecheck_scaling.rs"
 test = false

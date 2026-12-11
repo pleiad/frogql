@@ -98,6 +98,7 @@ mod parse_and_run_test;
 mod parser_dm_test;
 mod parser_test;
 mod path_prefix_test;
+mod path_summary_test;
 mod pushdown_null_test;
 mod query_budget_test;
 mod record_expr_test;

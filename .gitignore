@@ -25,6 +25,7 @@ __pycache__/
 /bench/data/cross-system/
 # Scaling sweep outputs (bench/scaling/run_scaling.sh), timestamped per run.
 /bench/scaling/results/
+/bench/precision/results/
 # Internal bench (typecheck_bench) outputs: full.csv/txt + smoke.csv/txt
 # captured per local run. Regeneration is fast; not useful in git.
 /bench/internal-results/

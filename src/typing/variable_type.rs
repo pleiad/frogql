@@ -203,10 +203,17 @@ impl VariableType {
                     _ => VariableType::Zero,
                 }
             }
-            (VariableType::Union(t1, t2), _) => {
-                let r1 = VariableType::meet(t1, b);
-                let r2 = VariableType::meet(t2, b);
-                VariableType::join(r1, r2)
+            // Member by member, merged once: nested binary joins re-read
+            // the accumulated members at every level of the spine.
+            (VariableType::Union(..), _) => {
+                let mut members = Vec::new();
+                a.leaves(&mut members);
+                VariableType::join_from_list(
+                    members
+                        .into_iter()
+                        .map(|m| VariableType::meet(m, b))
+                        .collect(),
+                )
             }
             (_, VariableType::Union(_, _)) => VariableType::meet(b, a),
             (VariableType::Null, VariableType::Null) => VariableType::Null,
@@ -235,11 +242,95 @@ impl VariableType {
         if a == b {
             return a;
         }
-        VariableType::Union(Box::new(a), Box::new(b))
+        // A union is a set of alternatives, so `b`'s members that `a`
+        // already holds are absorbed wherever they sit in either spine —
+        // the rule `SimpleType::union` follows for the same reason.
+        // Comparing the roots alone let duplicates through, and `refine`
+        // and `meet` distribute over every member, so each duplicate was
+        // refined and met again: against a schema with `★` labels, where
+        // one pattern variable refines to many entries, the environment
+        // grew with each clause. With nothing in common the result is
+        // `Union(a, b)`, exactly as before.
+        let mut held = Vec::new();
+        a.union_members(&mut held);
+        let mut more = Vec::new();
+        b.union_members(&mut more);
+        if more.iter().all(|m| !held.contains(m)) {
+            return VariableType::Union(Box::new(a), Box::new(b));
+        }
+        let fresh: Vec<VariableType> = more
+            .into_iter()
+            .filter(|m| !held.contains(m))
+            .cloned()
+            .collect();
+        match fresh
+            .into_iter()
+            .rev()
+            .reduce(|acc, m| VariableType::Union(Box::new(m), Box::new(acc)))
+        {
+            None => a,
+            Some(rest) => VariableType::Union(Box::new(a), Box::new(rest)),
+        }
     }
 
+    /// The members of a union spine, left to right, without `⊥`.
+    fn leaves<'a>(&'a self, out: &mut Vec<&'a VariableType>) {
+        match self {
+            VariableType::Union(x, y) => {
+                x.leaves(out);
+                y.leaves(out);
+            }
+            VariableType::Zero => {}
+            other => out.push(other),
+        }
+    }
+
+    /// The members of a union spine, left to right, each once, without `⊥`.
+    fn union_members<'a>(&'a self, out: &mut Vec<&'a VariableType>) {
+        match self {
+            VariableType::Union(x, y) => {
+                x.union_members(out);
+                y.union_members(out);
+            }
+            VariableType::Zero => {}
+            other => {
+                if !out.contains(&other) {
+                    out.push(other);
+                }
+            }
+        }
+    }
+
+    /// `⨆ types` in one pass: each member once, as the left-nested union a
+    /// fold of [`VariableType::join`] builds when nothing repeats. The fold
+    /// re-collected the accumulated members at every step, `n²` deep
+    /// comparisons per element, and `refine` folds one entry per schema
+    /// type it matches.
     pub fn join_from_list(types: Vec<VariableType>) -> VariableType {
-        types.into_iter().fold(VariableType::Zero, Self::join)
+        fn flatten(t: VariableType, out: &mut Vec<VariableType>) {
+            match t {
+                VariableType::Union(a, b) => {
+                    flatten(*a, out);
+                    flatten(*b, out);
+                }
+                VariableType::Zero => {}
+                other => out.push(other),
+            }
+        }
+        let mut members: Vec<VariableType> = Vec::new();
+        for t in types {
+            let mut flat = Vec::new();
+            flatten(t, &mut flat);
+            for m in flat {
+                if !members.contains(&m) {
+                    members.push(m);
+                }
+            }
+        }
+        members
+            .into_iter()
+            .reduce(|acc, m| VariableType::Union(Box::new(acc), Box::new(m)))
+            .unwrap_or(VariableType::Zero)
     }
 
     // --- Subtyping ---
@@ -374,10 +465,16 @@ impl VariableType {
                     .collect();
                 VariableType::join_from_list(matches)
             }
-            VariableType::Union(t1, t2) => VariableType::join(
-                VariableType::refine(schema, t1),
-                VariableType::refine(schema, t2),
-            ),
+            VariableType::Union(..) => {
+                let mut members = Vec::new();
+                node.leaves(&mut members);
+                VariableType::join_from_list(
+                    members
+                        .into_iter()
+                        .map(|m| VariableType::refine(schema, m))
+                        .collect(),
+                )
+            }
             VariableType::Group(t, n) => VariableType::group(VariableType::refine(schema, t), *n),
             VariableType::Null => VariableType::Null,
             VariableType::Path => VariableType::Path,

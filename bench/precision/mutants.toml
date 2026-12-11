@@ -1,0 +1,477 @@
+# Injected errors for the precision sweep (`precision_sweep --mutants`).
+#
+# Each mutant is an LDBC IC template (bench/ldbc-queries/ic<n>.toml) with the
+# first occurrence of `find` replaced by `replace`, rendered with the
+# template's first parameter row. One mutant per template and per error
+# class of the article's Section 2.2 (sub:common_issues_in_path_patterns):
+#
+#   shape    a variable used as a node and as an edge       (x)-[x]->
+#   types    one variable given two incompatible types       a second label,
+#            or a type test the schema contradicts
+#   attr     a property that does not exist (a typo)         x.stauts
+#   usage    a property used at the wrong type               x.name > 0
+#   unbound  a reference to a variable nothing binds         (y WHERE x.k = 1)
+#
+# `expect` is what Section 2.2 says the error should produce: `error` (the
+# checker rejects the query) or `empty` (the checker proves it returns no
+# row). The sweep records what the checker actually reports and counts a
+# mutant as caught when it rejects it, proves it empty, or warns about it.
+# Every error sits in a mandatory clause, outside OPTIONAL and subqueries,
+# so `empty` is a claim about the whole query.
+
+[[mutant]]
+ic = 1
+class = "shape"
+expect = "error"
+find = "(p)~[:knows]~{1, 3}"
+replace = "(p)~[friend:knows]~{1, 3}"
+
+[[mutant]]
+ic = 1
+class = "types"
+expect = "empty"
+find = "ANY SHORTEST (p)~"
+replace = "ANY SHORTEST (p:Post)~"
+
+[[mutant]]
+ic = 1
+class = "attr"
+expect = "empty"
+find = "friend.lastName AS friendLastName"
+replace = "friend.lastNmae AS friendLastName"
+
+[[mutant]]
+ic = 1
+class = "usage"
+expect = "empty"
+find = "WHERE p <> friend"
+replace = "WHERE p <> friend AND friend.firstName > 0"
+
+[[mutant]]
+ic = 1
+class = "unbound"
+expect = "error"
+find = "WHERE p <> friend"
+replace = "WHERE p <> frend"
+
+[[mutant]]
+ic = 2
+class = "shape"
+expect = "error"
+find = "~[:knows]~(friend:Person)"
+replace = "~[friend:knows]~(friend:Person)"
+
+[[mutant]]
+ic = 2
+class = "types"
+expect = "empty"
+find = "WHERE message.creationDate <= {maxDate}"
+replace = "WHERE message.creationDate <= {maxDate} AND message.creationDate IS STRING"
+
+[[mutant]]
+ic = 2
+class = "attr"
+expect = "empty"
+find = "WHERE message.creationDate <= {maxDate}"
+replace = "WHERE message.creationDat <= {maxDate}"
+
+[[mutant]]
+ic = 2
+class = "usage"
+expect = "empty"
+find = "WHERE message.creationDate <= {maxDate}"
+replace = "WHERE message.content <= {maxDate}"
+
+[[mutant]]
+ic = 2
+class = "unbound"
+expect = "error"
+find = "WHERE message.creationDate <= {maxDate}"
+replace = "WHERE msg.creationDate <= {maxDate}"
+
+[[mutant]]
+ic = 3
+class = "shape"
+expect = "error"
+find = "~[:knows]~{1, 2}(otherPerson:Person)"
+replace = "~[otherPerson:knows]~{1, 2}(otherPerson:Person)"
+
+[[mutant]]
+ic = 3
+class = "types"
+expect = "empty"
+find = "MATCH (otherPerson)-[:isLocatedIn]->(:City)"
+replace = "MATCH (otherPerson:City)-[:isLocatedIn]->(:City)"
+
+[[mutant]]
+ic = 3
+class = "attr"
+expect = "empty"
+find = "WHERE country.name <> {countryXName}"
+replace = "WHERE country.nmae <> {countryXName}"
+
+[[mutant]]
+ic = 3
+class = "usage"
+expect = "empty"
+find = "WHERE country.name <> {countryXName}"
+replace = "WHERE country.name > 0"
+
+[[mutant]]
+ic = 3
+class = "unbound"
+expect = "error"
+find = "WHERE person <> otherPerson"
+replace = "WHERE person <> othrPerson"
+
+[[mutant]]
+ic = 4
+class = "shape"
+expect = "error"
+find = "~[:knows]~(friend:Person)"
+replace = "~[friend:knows]~(friend:Person)"
+
+[[mutant]]
+ic = 4
+class = "types"
+expect = "empty"
+find = "WHERE post.creationDate >= {startDate}"
+replace = "WHERE post.creationDate IS STRING AND post.creationDate >= {startDate}"
+
+[[mutant]]
+ic = 4
+class = "attr"
+expect = "empty"
+find = "WHERE post.creationDate >= {startDate}"
+replace = "WHERE post.creationDat >= {startDate}"
+
+[[mutant]]
+ic = 4
+class = "usage"
+expect = "empty"
+find = "WHERE post.creationDate >= {startDate}"
+replace = "WHERE post.language >= {startDate}"
+
+[[mutant]]
+ic = 4
+class = "unbound"
+expect = "error"
+find = "WHERE post.creationDate >= {startDate}"
+replace = "WHERE pst.creationDate >= {startDate}"
+
+[[mutant]]
+ic = 5
+class = "shape"
+expect = "error"
+find = "~[:knows]~{1, 2}(otherPerson:Person)"
+replace = "~[otherPerson:knows]~{1, 2}(otherPerson:Person)"
+
+[[mutant]]
+ic = 5
+class = "types"
+expect = "empty"
+find = "MATCH (otherPerson)<-[hm:hasMember]-"
+replace = "MATCH (otherPerson:Forum)<-[hm:hasMember]-"
+
+[[mutant]]
+ic = 5
+class = "attr"
+expect = "empty"
+find = "WHERE hm.joinDate > {minDate}"
+replace = "WHERE hm.joinDat > {minDate}"
+
+[[mutant]]
+ic = 5
+class = "usage"
+expect = "empty"
+find = "WHERE hm.joinDate > {minDate}"
+replace = "WHERE forum.title > {minDate}"
+
+[[mutant]]
+ic = 5
+class = "unbound"
+expect = "error"
+find = "WHERE hm.joinDate > {minDate}"
+replace = "WHERE hn.joinDate > {minDate}"
+
+[[mutant]]
+ic = 6
+class = "shape"
+expect = "error"
+find = "~[:knows]~{1, 2}(otherPerson:Person)"
+replace = "~[otherPerson:knows]~{1, 2}(otherPerson:Person)"
+
+[[mutant]]
+ic = 6
+class = "types"
+expect = "empty"
+find = "(post)-[:hasTag]->(otherTag:Tag)"
+replace = "(post:Comment)-[:hasTag]->(otherTag:Tag)"
+
+[[mutant]]
+ic = 6
+class = "attr"
+expect = "empty"
+find = "(tag:Tag {name: {tagName}})"
+replace = "(tag:Tag {nmae: {tagName}})"
+
+[[mutant]]
+ic = 6
+class = "usage"
+expect = "empty"
+# Not `tag.name = 1`: LDBC stores some Tag names as integers, so the
+# inferred schema types Tag.name as STRING | INT and that test is legal.
+find = "WHERE otherTag <> tag"
+replace = "WHERE otherTag <> tag AND post.browserUsed > 0"
+
+[[mutant]]
+ic = 6
+class = "unbound"
+expect = "error"
+find = "WHERE otherTag <> tag"
+replace = "WHERE otherTag <> tg"
+
+[[mutant]]
+ic = 7
+class = "shape"
+expect = "error"
+find = "(:Comment|Post)<-[:likes]-(liker:Person)"
+replace = "(:Comment|Post)<-[liker:likes]-(liker:Person)"
+
+[[mutant]]
+ic = 7
+class = "types"
+expect = "empty"
+find = "(:Comment|Post)<-[:likes]-(liker:Person)"
+replace = "(:Comment|Post)<-[:likes]-(liker:Post)"
+
+[[mutant]]
+ic = 7
+class = "attr"
+expect = "empty"
+find = "liker.lastName AS personLastName"
+replace = "liker.lastNmae AS personLastName"
+
+[[mutant]]
+ic = 7
+class = "usage"
+expect = "empty"
+find = "liker.firstName AS personFirstName"
+replace = "liker.gender * 2 AS personFirstName"
+
+[[mutant]]
+ic = 7
+class = "unbound"
+expect = "error"
+find = "liker.id AS personId"
+replace = "likr.id AS personId"
+
+[[mutant]]
+ic = 8
+class = "shape"
+expect = "error"
+find = "(comment:Comment)-[:hasCreator]->(person:Person)"
+replace = "(comment:Comment)-[person:hasCreator]->(person:Person)"
+
+[[mutant]]
+ic = 8
+class = "types"
+expect = "empty"
+find = "<-[:replyOf]-(comment:Comment)"
+replace = "<-[:replyOf]-(comment:Post)"
+
+[[mutant]]
+ic = 8
+class = "attr"
+expect = "empty"
+find = "comment.content AS commentContent"
+replace = "comment.contnet AS commentContent"
+
+[[mutant]]
+ic = 8
+class = "usage"
+expect = "empty"
+find = "comment.id AS commentId"
+replace = "comment.locationIP - 1 AS commentId"
+
+[[mutant]]
+ic = 8
+class = "unbound"
+expect = "error"
+find = "person.id AS personId"
+replace = "persn.id AS personId"
+
+[[mutant]]
+ic = 9
+class = "shape"
+expect = "error"
+find = "~[:knows]~{1, 2}(otherPerson:Person)"
+replace = "~[otherPerson:knows]~{1, 2}(otherPerson:Person)"
+
+[[mutant]]
+ic = 9
+class = "types"
+expect = "empty"
+find = "MATCH (otherPerson)<-[:hasCreator]-(message:Comment|Post)"
+replace = "MATCH (otherPerson:Tag)<-[:hasCreator]-(message:Comment|Post)"
+
+[[mutant]]
+ic = 9
+class = "attr"
+expect = "empty"
+find = "WHERE message.creationDate < {maxDate}"
+replace = "WHERE message.creationDat < {maxDate}"
+
+[[mutant]]
+ic = 9
+class = "usage"
+expect = "empty"
+find = "WHERE message.creationDate < {maxDate}"
+replace = "WHERE message.browserUsed < {maxDate}"
+
+[[mutant]]
+ic = 9
+class = "unbound"
+expect = "error"
+find = "WHERE message.creationDate < {maxDate}"
+replace = "WHERE mesage.creationDate < {maxDate}"
+
+[[mutant]]
+ic = 11
+class = "shape"
+expect = "error"
+find = "~[:knows]~{1, 2}(otherPerson:Person)"
+replace = "~[otherPerson:knows]~{1, 2}(otherPerson:Person)"
+
+[[mutant]]
+ic = 11
+class = "types"
+expect = "empty"
+find = "MATCH (otherPerson)-[workAt:workAt]->"
+replace = "MATCH (otherPerson:Company)-[workAt:workAt]->"
+
+[[mutant]]
+ic = 11
+class = "attr"
+expect = "empty"
+find = "AND workAt.workFrom < {workFromYear}"
+replace = "AND workAt.workFom < {workFromYear}"
+
+[[mutant]]
+ic = 11
+class = "usage"
+expect = "empty"
+find = "WHERE country.name = {countryName}"
+replace = "WHERE country.name = 1"
+
+[[mutant]]
+ic = 11
+class = "unbound"
+expect = "error"
+find = "WHERE country.name = {countryName}"
+replace = "WHERE contry.name = {countryName}"
+
+[[mutant]]
+ic = 12
+class = "shape"
+expect = "error"
+find = "~[:knows]~(friend:Person)"
+replace = "~[friend:knows]~(friend:Person)"
+
+[[mutant]]
+ic = 12
+class = "types"
+expect = "empty"
+find = "-[:hasType]->(tagClass:TagClass)"
+replace = "-[:hasType]->(tagClass:Forum)"
+
+[[mutant]]
+ic = 12
+class = "attr"
+expect = "empty"
+find = "(:TagClass {name: {tagClassName}})"
+replace = "(:TagClass {nmae: {tagClassName}})"
+
+[[mutant]]
+ic = 12
+class = "usage"
+expect = "empty"
+find = "(:TagClass {name: {tagClassName}})"
+replace = "(:TagClass {name: 7})"
+
+[[mutant]]
+ic = 12
+class = "unbound"
+expect = "error"
+find = "COUNT(comment) AS replyCount"
+replace = "COUNT(coment) AS replyCount"
+
+[[mutant]]
+ic = 13
+class = "shape"
+expect = "error"
+find = "~[:knows]~*(p2:Person"
+replace = "~[p2:knows]~*(p2:Person"
+
+[[mutant]]
+ic = 13
+class = "types"
+expect = "empty"
+find = "(p1:Person {id: {person1Id}})"
+replace = "(p1:Comment {id: {person1Id}})"
+
+[[mutant]]
+ic = 13
+class = "attr"
+expect = "empty"
+find = "(p2:Person {id: {person2Id}})"
+replace = "(p2:Person {di: {person2Id}})"
+
+[[mutant]]
+ic = 13
+class = "usage"
+expect = "empty"
+find = "(p2:Person {id: {person2Id}})"
+replace = "(p2:Person {gender: {person2Id}})"
+
+[[mutant]]
+ic = 13
+class = "unbound"
+expect = "error"
+find = "PATH_LENGTH(path) IS NULL"
+replace = "PATH_LENGTH(pth) IS NULL"
+
+[[mutant]]
+ic = 14
+class = "shape"
+expect = "error"
+find = "~[:knows]~*(p2:Person"
+replace = "~[p2:knows]~*(p2:Person"
+
+[[mutant]]
+ic = 14
+class = "types"
+expect = "empty"
+find = "(p1:Person {id: {person1Id}})"
+replace = "(p1:Tag {id: {person1Id}})"
+
+[[mutant]]
+ic = 14
+class = "attr"
+expect = "empty"
+find = "(p2:Person {id: {person2Id}})"
+replace = "(p2:Person {di: {person2Id}})"
+
+[[mutant]]
+ic = 14
+class = "usage"
+expect = "empty"
+find = "(p2:Person {id: {person2Id}})"
+replace = "(p2:Person {locationIP: {person2Id}})"
+
+[[mutant]]
+ic = 14
+class = "unbound"
+expect = "error"
+find = "[n IN NODES(path) | n.id]"
+replace = "[n IN NODES(pth) | n.id]"

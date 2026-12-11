@@ -604,6 +604,56 @@ The typechecker rejects that pattern, so the gap is unreachable through
 the normal path. The unbounded-with-empty-inner error is a froGQL-specific
 termination guard, not a premise of the rule.
 
+#### Path types are summarised, not enumerated (`src/typing/path_type.rs`)
+
+A path type is a union of alternatives, one per way the schema lets the
+pattern match. Under a schema with `★` labels every node type is a
+candidate at every step, so a chain of `n` edges over `k` node types has
+up to `kⁿ` alternatives. With the LDBC schema 70% blurred (see
+`precision_sweep` below) IC1 took 8.5 s to check, and an unguarded sweep
+reached 34 GB of RAM.
+
+The checker reads only five things of a path type: `is_unsatisfiable`,
+`meet` (which glues the last node of one path to the first of the next
+and never looks at the middle), `union`, `first`/`last`, and
+`from_variable`. The environment is computed separately
+(`TypeEnvironment::meet`). So two alternatives with the same first
+descriptor, last descriptor, length and `is_unsatisfiable` are
+interchangeable, and `union` keeps one (`Alternatives`, bucketed by a hash
+of that summary). To make the summary available, `cons`/`extend`
+distribute a union prefix so an `Edge` never sits on a union, and edge
+prefixes are `Rc`-shared (`EdgePathType::p1: Rc<PathType>`).
+`VariableType::join` likewise drops a member already in the union, and
+`meet`/`refine` over a union flatten it once instead of re-joining
+pairwise.
+
+**The summary must not change a verdict.** `with_full_paths(|| …)` turns
+it off for the current thread; `tests/it/path_summary_test.rs` checks with
+and without it on 512 random schemas and queries (same `ok`, `empty`,
+errors and warnings), and `precision_sweep --verify-upto <level>` does the
+same on the LDBC templates. A new reader of `PathType` that looks inside a
+path (past `first`/`last`) breaks the argument: widen the summary key, or
+read it from the pattern instead.
+
+A further cut the summary does not take yet: when alternative `A` is less
+precise than `B` (`B ⊑ A`), `A ∪ B` may keep `A` alone — by the static
+gradual guarantee `empty(A) ⇒ empty(B)`. Keeping `B` instead would be
+unsound, since `B` can be empty while `A` is not.
+
+#### Precision sweep (`precision_sweep`, `bench/precision/`)
+
+Grift-style experiment (Kuhlenschmidt et al., PLDI 2019) over the 13 LDBC
+IC templates: start from the inferred DEFAULT schema, blur `L%` of its 126
+sites (a label to `★`, a property type to `★`, a closed record to open),
+check every query instance and the 65 injected errors of
+`bench/precision/mutants.toml` (13 templates × the five error classes of
+the paper's §2.2), and record time and verdicts. `bench/precision/run.sh`
+runs it and plots it (`plot_precision.py`); results go to
+`bench/precision/results/` (gitignored). It measures the checker against
+itself, so it runs on any machine — say which in the paper. Run it under
+a memory limit if you change `PathType`: the blow-up above is what a
+regression looks like.
+
 ### Join strategy: Leapfrog Triejoin (LTJ)
 
 Primary strategy for joins and concatenations of directed/undirected edges. Worst-case-optimal multi-way join: each directed edge is a triple `(src, label, tgt)` indexed in six sorted orderings (`TripleIndex`: SPO, SOP, POS, PSO, OSP, OPS); LTJ binds variables one at a time by leapfrog-intersecting candidate lists across triples, no intermediate materialisation. CompactLTJ paper (Arroyuelo et al., VLDBJ 2025). Module structure: `runtime/ltj/{triple_index, compact, iterator, veo, algorithm, pattern_extract}.rs`. Full algorithm walkthrough, examples, and benchmark numbers in `docs/internals/JOIN_STRATEGY_NOTES.md`.
