@@ -110,7 +110,7 @@ def main() -> int:
         fig.savefig(prefix.with_suffix(ext_), dpi=150, bbox_inches="tight")
     sys.stderr.write(f"wrote {prefix}.{{png,svg,pdf}}\n")
 
-    sys.stderr.write("\nmedian per IC (checker = checked - unchecked compile):\n")
+    sys.stderr.write("\nmedian per IC (checker = check_ns, the checker timed alone; checked - unchecked compile on older CSVs):\n")
     sys.stderr.write(per_ic.assign(
         checker_us=per_ic["checker_ms"] * 1e3).round(3).to_string() + "\n")
     sys.stderr.write(f"\nextension ICs (dagger): {sorted(ext, key=lambda q: int(q[2:]))}\n")

@@ -96,8 +96,13 @@ def plot_detect(mutants: pd.DataFrame, out: Path) -> pd.DataFrame:
         ax.scatter(d["level"] + rng.uniform(-1.2, 1.2, len(d)), d["caught"], s=6,
                    alpha=0.35, color=color, linewidths=0)
         m = d.groupby("level")["caught"].mean()
-        ax.plot(m.index, m.values, color=color, marker="o", markersize=3,
-                linewidth=1.2, label=label)
+        # Shapes and unbound variables need no schema, so both sit at 100 %
+        # on every level; dashing one keeps the other visible beneath it.
+        dashed = cls == "shape"
+        ax.plot(m.index, m.values, color=color, marker="s" if dashed else "o",
+                markersize=4 if dashed else 3, linewidth=1.6 if dashed else 1.2,
+                linestyle=(0, (4, 3)) if dashed else "-", zorder=3 if dashed else 2,
+                label=label)
     ax.set_xticks(levels)
     ax.set_ylim(-3, 103)
     ax.set_xlabel("imprecise schema sites (%)")
@@ -105,7 +110,7 @@ def plot_detect(mutants: pd.DataFrame, out: Path) -> pd.DataFrame:
     ax.grid(axis="y", alpha=0.3, linestyle="--")
     ax.set_axisbelow(True)
     ax.legend(frameon=True, fontsize=7, ncol=3, loc="upper center",
-              bbox_to_anchor=(0.5, -0.2))
+              bbox_to_anchor=(0.5, -0.27))
     fig.tight_layout()
     save(fig, out)
     return (mutants.groupby(["level", "class"])["caught"].mean() * 100).unstack("class")
