@@ -39,6 +39,7 @@ try:
     import matplotlib
     matplotlib.use("Agg")  # headless
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter
 except ImportError as e:
     sys.stderr.write(f"missing dep ({e}). Install:\n  pip install matplotlib pandas\n")
     sys.exit(1)
@@ -73,6 +74,9 @@ def plot_time(sweep: pd.DataFrame, out: Path) -> pd.DataFrame:
     ax.plot(stats.index, stats["median"], color="black", marker="o",
             markersize=3, linewidth=1.2, label="median")
     ax.set_yscale("log")
+    # Plain numbers, not powers of ten: "10^2" on a milliseconds axis
+    # reads as a hundred seconds at a glance.
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.set_xticks(levels)
     ax.set_xlabel("imprecise schema sites (%)")
     ax.set_ylabel("type checking (ms, log scale)")
