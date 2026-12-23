@@ -9,9 +9,8 @@ Reads the directory `precision_sweep --out <dir>` writes:
 and draws two figures, each with the share of imprecise schema sites on
 the x axis:
 
-    precision_time    one point per query instance and sampled schema
-                      (jittered), the checker's time on a log axis, and
-                      the median per level as a line.
+    precision_time    one boxplot per level over every query instance and
+                      sampled schema, the checker's time on a log axis.
     precision_detect  the share of injected errors the checker catches
                       (rejects, proves empty, or warns about), one line per
                       error class, one point per sampled schema.
@@ -63,26 +62,30 @@ def save(fig, prefix: Path) -> None:
 def plot_time(sweep: pd.DataFrame, out: Path) -> pd.DataFrame:
     sweep = sweep.assign(check_ms=sweep["check_ns"] / 1e6)
     levels = sorted(sweep["level"].unique())
-    rng = np.random.default_rng(0)
     fig, ax = plt.subplots(figsize=(5.5, 2.6))
-    jitter = rng.uniform(-1.6, 1.6, len(sweep))
-    ax.scatter(sweep["level"] + jitter, sweep["check_ms"], s=2, alpha=0.18,
-               color="#555555", linewidths=0, rasterized=True,
-               label="one query instance, one sampled schema")
+    # Quartile box, median line, whiskers to the last check within 1.5
+    # interquartile ranges (measured in ms, not in log ms), and every check
+    # beyond them as a point.
+    thin = dict(color="#333333", linewidth=0.8)
+    ax.boxplot([sweep.loc[sweep["level"] == lv, "check_ms"].to_numpy() for lv in levels],
+               positions=levels, widths=5, whis=1.5, manage_ticks=False, patch_artist=True,
+               boxprops=dict(facecolor="#d9d9d9", edgecolor="#333333", linewidth=0.8),
+               medianprops=dict(color="black", linewidth=1.6),
+               whiskerprops=thin, capprops=thin,
+               flierprops=dict(marker="o", markersize=2, markerfacecolor="none",
+                               markeredgecolor="#555555", markeredgewidth=0.4))
     stats = sweep.groupby("level")["check_ms"].agg(
         median="median", p90=lambda s: s.quantile(0.9), max="max", n="size")
-    ax.plot(stats.index, stats["median"], color="black", marker="o",
-            markersize=3, linewidth=1.2, label="median")
     ax.set_yscale("log")
     # Plain numbers, not powers of ten: "10^2" on a milliseconds axis
     # reads as a hundred seconds at a glance.
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.set_xticks(levels)
+    ax.set_xlim(min(levels) - 5, max(levels) + 5)
     ax.set_xlabel("imprecise schema sites (%)")
     ax.set_ylabel("type checking (ms, log scale)")
     ax.grid(axis="y", alpha=0.3, linestyle="--")
     ax.set_axisbelow(True)
-    ax.legend(frameon=True, fontsize=7, loc="upper left")
     fig.tight_layout()
     save(fig, out)
     return stats
